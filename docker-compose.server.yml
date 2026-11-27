@@ -74,7 +74,7 @@ services:
       context: .
       dockerfile: docker/frontend.Dockerfile
       args:
-        VITE_BACKEND_URL: https://45.147.177.46
+        VITE_BACKEND_URL: ${DROPGRID_PUBLIC_ORIGIN:-https://45.147.177.46}
     restart: unless-stopped
     mem_limit: 48m
     logging: *logging

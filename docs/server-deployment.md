@@ -1,3 +1,46 @@
+# Current standalone server — recovery after Beget
+
+Public origin: **https://31.77.131.75**. The new host has 4 vCPU, 8 GiB RAM and
+148 GiB disk, Ubuntu 26.04 x86-64. The application includes the Instagram source,
+full-history reader options, persona photos and automatic model selection from
+main `266a016`; migration changes only deployment configuration.
+
+The operator selected recovery from the independent **2026-10-10** database/media
+backup. Later production photo labels, accounts, Instagram profile lists and sends
+are not reconstructed or invented. In this source copy there are 539 Communities,
+600 MediaAssets, zero confirmed photo choices and zero Instagram profiles. Original
+Account encryption key is retained and restored ciphertext can be decrypted.
+
+The server uses the same `/srv/dropgrid/{postgres,media,backups}` directories and
+private `/opt/dropgrid/.env.server`. Set `DROPGRID_PUBLIC_ORIGIN=https://31.77.131.75`
+in that private env for frontend builds. `/etc/dropgrid/compose.override.yml`
+publishes API `127.0.0.1:18000` and frontend `127.0.0.1:18080` only; the update
+script automatically applies it. `DROPGRID_EDGE_NETWORK=dropgrid-edge` replaces
+the old shared personal-backend network. No old service was moved onto this host.
+
+Host Caddy provides HTTPS and Basic Auth for both Tony/Tima, strips incoming
+identity/proxy-key headers and supplies trusted values itself. Credentials are
+private in `/root/dropgrid-access.txt`; Caddy holds hashes. Certbot obtains the
+short-lived public IP certificate. Host systemd renewal runs every six hours with
+a deploy hook copying root-owned TLS files to the Caddy-readable directory and
+reloading Caddy. The old shared-Caddy install helper below is historical and must
+not overwrite these standalone host units/hooks.
+
+Initial migration verifies archive and every manifest file checksum before starting
+background read/preparation workers. The sender is never started, VK writes stay
+false, write allowlist is empty and scheduled Discovery stays disabled. Instagram
+Direct is configured; no Apify/Graph key or post-October profile list is assumed.
+
+Use `./deploy/server/update.sh` for future updates; it preserves the host override.
+The initial source backups and recovery result are under
+`/srv/dropgrid/backups/initial-2026-10-10/` and
+`/srv/dropgrid/backups/restoration-complete.json`. Daily logical DB backups are
+local to the VPS; external backup storage must be configured separately.
+
+---
+
+## Historical shared deployment (before Beget incident)
+
 # Shared DropGrid server
 
 Public origin: **https://45.147.177.46**. Both **Tony and Tima have full DropGrid
