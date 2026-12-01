@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { GridDetailPage, ParsePreview } from "./grids";
@@ -15,6 +15,46 @@ it("preserves shorthand comments in import preview", () => {
     />,
   );
   expect(screen.getByText("Д-П")).toBeInTheDocument();
+});
+
+it("deletes a grid only after confirmation and returns to the list", async () => {
+  vi.spyOn(gridsApi, "detail").mockResolvedValue({
+    id: "g1",
+    name: "Импортированная сетка",
+    created_at: "2026-10-09",
+    community_count: 0,
+    categories: [],
+    communities: [],
+  });
+  vi.spyOn(gridsApi, "members").mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 25,
+  });
+  const remove = vi.spyOn(gridsApi, "remove").mockResolvedValue(undefined);
+  render(
+    <MemoryRouter initialEntries={["/grids/g1"]}>
+      <Routes>
+        <Route path="/grids/:id" element={<GridDetailPage />} />
+        <Route path="/grids" element={<h1>Grids</h1>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Удалить сетку" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Удалить сетку?" }));
+  await user.click(dialog.getByRole("button", { name: "Отмена" }));
+  expect(remove).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "Удалить сетку" }));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Удалить сетку",
+    }),
+  );
+  expect(await screen.findByRole("heading", { name: "Grids" })).toBeVisible();
+  expect(remove).toHaveBeenCalledExactlyOnceWith("g1");
 });
 
 it("edits grid-specific hint only after explicit promotion/save", async () => {

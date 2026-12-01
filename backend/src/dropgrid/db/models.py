@@ -108,6 +108,7 @@ class Community(Identity, Updated, Base):
 class Grid(Identity, Updated, Base):
     __tablename__ = "grids"
     name: Mapped[str] = mapped_column(String(200))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class GridCommunity(Base):

@@ -325,40 +325,72 @@ function MemberHints({
 
 export function GridDetailPage() {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
+  const [confirmGridId, setConfirmGridId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const detail = useLoad((signal) => gridsApi.detail(id, signal), [id]);
   const members = useLoad(
     (signal) => gridsApi.members(id, page, signal),
     [id, page],
   );
+  const grid = detail.data?.id === id ? detail.data : undefined;
+  const deleted = !!grid?.deleted_at;
+
+  async function remove(gridId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await gridsApi.remove(gridId);
+      navigate("/grids", { replace: true });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <Link to="/grids">← Grids</Link>
       <State {...detail} retry={detail.reload}>
-        {detail.data && (
+        {grid && (
           <>
             <div className="page-heading">
               <div>
-                <h1>{detail.data.name}</h1>
+                <h1>{grid.name}</h1>
                 <p>
-                  {detail.data.community_count} сообществ ·{" "}
-                  {date(detail.data.created_at)}
+                  {grid.community_count} сообществ · {date(grid.created_at)}
                 </p>
+                {deleted && <p>Сетка удалена</p>}
               </div>
-              <div className="actions">
-                <Link className="button" to={`/categories?grid=${id}`}>
-                  Распределить категории
-                </Link>
-                <Link
-                  className="button primary"
-                  to={`/campaigns/new?grid=${id}`}
-                >
-                  Создать кампанию
-                </Link>
-              </div>
+              {!deleted && (
+                <div className="actions">
+                  <Link className="button" to={`/categories?grid=${id}`}>
+                    Распределить категории
+                  </Link>
+                  <Link
+                    className="button primary"
+                    to={`/campaigns/new?grid=${id}`}
+                  >
+                    Создать кампанию
+                  </Link>
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setError("");
+                      setConfirmGridId(grid.id);
+                    }}
+                  >
+                    Удалить сетку
+                  </button>
+                </div>
+              )}
             </div>
             <div className="category-list">
-              {detail.data.categories.map((c) => (
+              {grid.categories.map((c) => (
                 <span key={JSON.stringify(c.category)}>
                   {categoryName(c.category)} <strong>{c.count}</strong>
                 </span>
@@ -367,7 +399,7 @@ export function GridDetailPage() {
           </>
         )}
       </State>
-      <GridReadinessPanel gridId={id} />
+      {grid && !deleted && <GridReadinessPanel gridId={id} />}
       <State {...members} retry={members.reload}>
         {members.data?.items.length ? (
           <div className="table-wrap">
@@ -389,11 +421,15 @@ export function GridDetailPage() {
                     <td>{c.name ?? "—"}</td>
                     <td>{categoryName(c.category)}</td>
                     <td>
-                      <MemberHints
-                        gridId={id}
-                        community={c}
-                        reload={members.reload}
-                      />
+                      {grid && !deleted ? (
+                        <MemberHints
+                          gridId={id}
+                          community={c}
+                          reload={members.reload}
+                        />
+                      ) : (
+                        c.content_hint || c.comment || "—"
+                      )}
                     </td>
                     <td>
                       {c.resolution_status ??
@@ -415,6 +451,21 @@ export function GridDetailPage() {
         onPage={setPage}
         disabled={members.loading}
       />
+      {grid && confirmGridId === grid.id && !deleted && (
+        <Confirm
+          title="Удалить сетку?"
+          confirmLabel="Удалить сетку"
+          busy={busy}
+          onCancel={() => setConfirmGridId(undefined)}
+          onConfirm={() => void remove(grid.id)}
+        >
+          <p>
+            «{grid.name}» исчезнет из списка и выбора для новых кампаний.
+          </p>
+          <p>Связанные кампании, история отправок и сообщества сохранятся.</p>
+          {error && <p role="alert">{error}</p>}
+        </Confirm>
+      )}
     </>
   );
 }

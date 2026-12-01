@@ -110,12 +110,14 @@ export function Confirm({
   title,
   children,
   busy,
+  confirmLabel = "Продолжить",
   onConfirm,
   onCancel,
 }: {
   title: string;
   children: ReactNode;
   busy: boolean;
+  confirmLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -134,7 +136,7 @@ export function Confirm({
             Отмена
           </button>
           <button className="primary" disabled={busy} onClick={onConfirm}>
-            {busy ? "Сохранение…" : "Продолжить"}
+            {busy ? "Сохранение…" : confirmLabel}
           </button>
         </div>
       </section>

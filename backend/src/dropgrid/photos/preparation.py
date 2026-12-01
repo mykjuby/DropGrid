@@ -305,9 +305,13 @@ class MediaPreparation:
         )
         return result
 
-    async def enqueue(self, grid_id: UUID, data: PreparationInput) -> int:
+    async def enqueue(
+        self, grid_id: UUID, data: PreparationInput, *, include_deleted: bool = False
+    ) -> int:
         async with self.sessions() as s, s.begin():
-            await get_entity(s, Grid, grid_id)
+            await get_entity(
+                s, Grid, grid_id, with_for_update=True, include_deleted=include_deleted
+            )
             await enabled_account(s, data.account_id)
             relation_rows = (
                 await s.execute(
@@ -382,7 +386,9 @@ class MediaPreparation:
         if data.community_ids is not None and not set(data.community_ids) <= set(ids):
             raise ConflictError("Preparation community is not in campaign")
         return await self.enqueue(
-            grid_id, data.model_copy(update={"community_ids": data.community_ids or ids})
+            grid_id,
+            data.model_copy(update={"community_ids": data.community_ids or ids}),
+            include_deleted=True,
         )
 
     async def claim(self) -> tuple[UUID, UUID] | None:

@@ -30,7 +30,11 @@ async def options(
     actor = await proxy_reviewer(request, session)
     grids = [
         {"id": row.id, "name": row.name}
-        for row in (await session.scalars(select(Grid).order_by(Grid.name, Grid.id))).all()
+        for row in (
+            await session.scalars(
+                select(Grid).where(Grid.deleted_at.is_(None)).order_by(Grid.name, Grid.id)
+            )
+        ).all()
     ]
     accounts = [
         {"id": row.id, "name": row.name, "owner": row.owner, "vk_user_id": row.vk_user_id}

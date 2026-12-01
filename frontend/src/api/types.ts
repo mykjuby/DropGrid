@@ -67,6 +67,7 @@ export type GridCategoryGenders = {
 export type GridDetail = Omit<Grid, "category_count"> & {
   categories: CategoryCount[];
   communities: Community[];
+  deleted_at?: string | null;
 };
 export type GridPreview = {
   items: {

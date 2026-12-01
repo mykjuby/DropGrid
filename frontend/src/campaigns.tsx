@@ -217,6 +217,8 @@ export function CampaignForm({
       gridId ? gridsApi.detail(gridId, signal) : Promise.resolve(undefined),
     [gridId],
   );
+  const deletedGrid =
+    !initial && selected.data?.id === gridId && !!selected.data.deleted_at;
   const [track, setTrack] = useState(initial?.track_url ?? "");
   const [reviewMode, setReviewMode] = useState<"AUTO" | "REVIEW_BEFORE_SEND">(
     initial?.photo_review_mode ?? "AUTO",
@@ -267,7 +269,8 @@ export function CampaignForm({
     Number(hours) >= 1 &&
     Number(hours) <= 2147483647;
   async function submit() {
-    if (!name.trim() || !gridId || !audio || !validHours || busy) return;
+    if (!name.trim() || !gridId || !audio || !validHours || busy || deletedGrid)
+      return;
     setBusy(true);
     setError("");
     try {
@@ -309,11 +312,11 @@ export function CampaignForm({
               Grid
               <select
                 required
-                value={gridId}
+                value={deletedGrid ? "" : gridId}
                 onChange={(e) => setGridId(e.target.value)}
               >
                 <option value="">Выберите сетку</option>
-                {gridId && !grids.data?.some((g) => g.id === gridId) && (
+                {gridId && !deletedGrid && !grids.data?.some((g) => g.id === gridId) && (
                   <option value={gridId}>
                     {selected.data?.name ?? "Выбранная сетка"}
                   </option>
@@ -341,7 +344,8 @@ export function CampaignForm({
             />
           </>
         )}
-        {gridId && (
+        {deletedGrid && <p role="alert">Сетка удалена. Выберите другую сетку.</p>}
+        {gridId && !deletedGrid && (
           <State {...selected} retry={selected.reload}>
             {selected.data && (
               <p className="muted">
@@ -425,6 +429,7 @@ export function CampaignForm({
               parsing ||
               !name.trim() ||
               !gridId ||
+              deletedGrid ||
               !validHours ||
               selected.loading ||
               !!selected.error

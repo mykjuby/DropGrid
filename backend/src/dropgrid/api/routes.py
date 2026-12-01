@@ -246,6 +246,11 @@ async def grid_get(
     return await workflow.grid_detail(session, entity_id, limit, offset)
 
 
+@router.delete("/grids/{entity_id}", status_code=204)
+async def grid_delete(entity_id: UUID, session: Session) -> None:
+    await catalog.delete_grid(session, entity_id)
+
+
 @router.get("/grids/{grid_id}/category-genders", response_model=GridCategoryGendersRead)
 async def grid_category_genders(grid_id: UUID, session: Session) -> GridCategoryGendersRead:
     return await category_genders.read(session, grid_id)

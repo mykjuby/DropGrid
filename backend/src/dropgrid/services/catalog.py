@@ -26,6 +26,7 @@ from dropgrid.db.models import (
     PhotoReviewer,
     PhotoSelectionSession,
     Submission,
+    utcnow,
 )
 from dropgrid.domain.grid_parser import ParseGridResult, parse_grid
 
@@ -57,11 +58,17 @@ class InvalidGridError(Exception):
 
 
 async def get_entity[Model: Base](
-    session: AsyncSession, model: type[Model], entity_id: UUID | tuple[UUID, int]
+    session: AsyncSession,
+    model: type[Model],
+    entity_id: UUID | tuple[UUID, int],
+    *,
+    with_for_update: bool = False,
+    include_deleted: bool = False,
 ) -> Model:
-    entity = await session.get(model, entity_id)
-    # A deleted campaign is gone for every API path.
-    if entity is None or getattr(entity, "deleted_at", None) is not None:
+    entity = await session.get(
+        model, entity_id, with_for_update=with_for_update, populate_existing=with_for_update
+    )
+    if entity is None or (not include_deleted and getattr(entity, "deleted_at", None) is not None):
         raise NotFoundError(f"{model.__name__} not found")
     return entity
 
@@ -97,6 +104,13 @@ async def create_grid(session: AsyncSession, name: str) -> Grid:
     return grid
 
 
+async def delete_grid(session: AsyncSession, grid_id: UUID) -> None:
+    grid = await get_entity(session, Grid, grid_id, with_for_update=True, include_deleted=True)
+    if grid.deleted_at is None:
+        grid.deleted_at = utcnow()
+        await session.flush()
+
+
 async def grid_communities(session: AsyncSession, grid_id: UUID) -> Sequence[Community]:
     await get_entity(session, Grid, grid_id)
     return (
@@ -114,9 +128,7 @@ async def import_grid(session: AsyncSession, data: GridImport) -> tuple[Grid, Pa
     if not parsed.items:
         raise InvalidGridError("Grid has no valid communities; use /grids/parse for line errors")
     if data.grid_id:
-        grid = await session.get(Grid, data.grid_id, with_for_update=True)
-        if grid is None:
-            raise NotFoundError("Grid not found")
+        grid = await get_entity(session, Grid, data.grid_id, with_for_update=True)
         grid.name = data.name
     else:
         grid = await create_grid(session, data.name)
@@ -171,6 +183,7 @@ async def import_grid(session: AsyncSession, data: GridImport) -> tuple[Grid, Pa
 async def patch_grid_community(
     session: AsyncSession, grid_id: UUID, community_id: UUID, data: GridCommunityPatch
 ) -> GridCommunityRead:
+    await get_entity(session, Grid, grid_id, with_for_update=True)
     relation = await session.get(GridCommunity, (grid_id, community_id), with_for_update=True)
     if relation is None:
         raise NotFoundError("Community is not in grid")

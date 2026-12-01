@@ -14,7 +14,7 @@ from dropgrid.api.schemas import (
 from dropgrid.db.models import Grid, GridCategoryGender, GridCommunity
 from dropgrid.domain.enums import CategoryGender
 from dropgrid.domain.personas import is_persona_category
-from dropgrid.services.catalog import InvalidGridError, NotFoundError, get_entity
+from dropgrid.services.catalog import InvalidGridError, get_entity
 from dropgrid.services.workflow import grid_categories
 
 # Storage key of communities imported before any category heading.
@@ -105,8 +105,7 @@ async def save(
     Dating/selfie categories go to the campaign's girl accounts and need no column.
     """
     # The grid row lock serializes concurrent saves of the same distribution.
-    if await session.get(Grid, grid_id, with_for_update=True) is None:
-        raise NotFoundError("Grid not found")
+    await get_entity(session, Grid, grid_id, with_for_update=True)
     present = {
         c.category
         for c in await grid_categories(session, grid_id)

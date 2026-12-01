@@ -37,6 +37,7 @@ export const gridsApi = {
     }),
   detail: (id: string, signal?: AbortSignal) =>
     request<GridDetail>(`/grids/${id}?limit=1`, { signal }),
+  remove: (id: string) => request<void>(`/grids/${id}`, { method: "DELETE" }),
   members: (id: string, page: number, signal?: AbortSignal) =>
     request<Page<GridCommunity>>(
       `/grids/${id}/communities?page=${page}&page_size=25`,

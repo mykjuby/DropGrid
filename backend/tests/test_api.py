@@ -66,6 +66,38 @@ async def test_parse_preview_and_import_reuse(client: AsyncClient) -> None:
     assert len((await client.get("/api/v1/grids")).json()) == 2
 
 
+async def test_delete_imported_grid_preserves_campaign_history(client: AsyncClient) -> None:
+    imported = await client.post("/api/v1/grids/import", json={"name": "Grid", "text": "foo"})
+    assert imported.status_code == 201
+    grid_id = imported.json()["grid"]["id"]
+    grid_path = f"/api/v1/grids/{grid_id}"
+    payload = {"name": "Campaign", "grid_id": grid_id, "track_url": "https://vk.com/audio-1_2"}
+    created = await client.post("/api/v1/campaigns", json=payload)
+    assert created.status_code == 201
+    campaign_path = f"/api/v1/campaigns/{created.json()['id']}"
+    assert (await client.post(f"{campaign_path}/prepare")).status_code == 200
+
+    assert (await client.delete(grid_path)).status_code == 204
+    assert (await client.delete(grid_path)).status_code == 204
+    assert (await client.delete(f"/api/v1/grids/{uuid4()}")).status_code == 404
+    assert (await client.get("/api/v1/grids")).json() == []
+    assert (await client.get("/api/v1/dashboard")).json()["counts"]["grids"] == 0
+    assert (await client.post("/api/v1/campaigns", json=payload)).status_code == 404
+    assert (
+        await client.post(
+            "/api/v1/grids/import", json={"grid_id": grid_id, "name": "Reimport", "text": "bar"}
+        )
+    ).status_code == 404
+
+    grid = (await client.get(grid_path)).json()
+    assert grid["deleted_at"]
+    assert grid["community_count"] == 1
+    assert len((await client.get("/api/v1/communities")).json()) == 1
+    campaign = (await client.get(campaign_path)).json()
+    assert campaign["grid_name"] == "Grid"
+    assert campaign["submission_count"] == 1
+
+
 async def test_campaign_api(client: AsyncClient) -> None:
     grid = (
         await client.post("/api/v1/grids/import", json={"name": "Grid", "text": "foo\nbar"})

@@ -19,7 +19,7 @@ from dropgrid.services.catalog import ConflictError, NotFoundError, get_entity
 
 
 async def create_campaign(session: AsyncSession, data: CampaignCreate) -> Campaign:
-    await get_entity(session, Grid, data.grid_id)
+    await get_entity(session, Grid, data.grid_id, with_for_update=True)
     values = data.model_dump()
     audio = parse_vk_audio_reference(data.track_url)
     values.update(track_owner_id=audio.owner_id, track_audio_id=audio.media_id)

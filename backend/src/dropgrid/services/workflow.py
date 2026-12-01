@@ -58,6 +58,7 @@ async def grid_list(session: AsyncSession, limit: int, offset: int) -> list[Grid
     rows = await session.execute(
         select(Grid, func.coalesce(counts.c.communities, 0), func.coalesce(counts.c.categories, 0))
         .outerjoin(counts, Grid.id == counts.c.grid_id)
+        .where(Grid.deleted_at.is_(None))
         .order_by(Grid.created_at.desc(), Grid.id)
         .limit(limit)
         .offset(offset)
@@ -75,7 +76,7 @@ async def grid_list(session: AsyncSession, limit: int, offset: int) -> list[Grid
 async def grid_members(
     session: AsyncSession, grid_id: UUID, page: int, page_size: int
 ) -> GridCommunityPage:
-    await get_entity(session, Grid, grid_id)
+    await get_entity(session, Grid, grid_id, include_deleted=True)
     total = await session.scalar(
         select(func.count()).select_from(GridCommunity).where(GridCommunity.grid_id == grid_id)
     )
@@ -101,7 +102,7 @@ async def grid_members(
 
 
 async def grid_detail(session: AsyncSession, grid_id: UUID, limit: int, offset: int) -> GridDetail:
-    grid = await get_entity(session, Grid, grid_id)
+    grid = await get_entity(session, Grid, grid_id, include_deleted=True)
     # The detail embeds a bounded first/selected slice for compatibility; UI uses the page endpoint.
     rows = await session.execute(
         select(Community, GridCommunity)
@@ -114,6 +115,7 @@ async def grid_detail(session: AsyncSession, grid_id: UUID, limit: int, offset: 
     categories = await grid_categories(session, grid_id)
     return GridDetail(
         **GridRead.model_validate(grid).model_dump(),
+        deleted_at=grid.deleted_at,
         communities=[
             GridCommunityRead.model_validate(c).model_copy(
                 update={
@@ -178,7 +180,10 @@ async def dashboard(session: AsyncSession) -> DashboardRead:
             select(
                 select(func.count()).select_from(Account).scalar_subquery(),
                 select(func.count()).select_from(Community).scalar_subquery(),
-                select(func.count()).select_from(Grid).scalar_subquery(),
+                select(func.count())
+                .select_from(Grid)
+                .where(Grid.deleted_at.is_(None))
+                .scalar_subquery(),
                 select(func.count())
                 .select_from(Campaign)
                 .where(Campaign.deleted_at.is_(None))

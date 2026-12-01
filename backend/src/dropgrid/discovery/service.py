@@ -121,7 +121,8 @@ class Discovery:
 
     async def enqueue(self, data: RunInput) -> dict[str, Any]:
         async with self.sessions() as db, db.begin():
-            await get_entity(db, Grid, data.grid_id)
+            # Serialize enqueue with other runs and grid deletion.
+            await get_entity(db, Grid, data.grid_id, with_for_update=True)
             account = await get_entity(db, Account, data.account_id)
             if (
                 account.status != AccountStatus.active
@@ -165,8 +166,6 @@ class Discovery:
                 )
             if not seeds:
                 raise ConflictError("No active seeds match this discovery scope")
-            # A row lock serializes double-clicks on the same Grid without a new queue.
-            await db.get(Grid, data.grid_id, with_for_update=True)
             active = await db.scalar(
                 select(Run).where(Run.grid_id == data.grid_id, Run.state.in_(("queued", "running")))
             )
@@ -739,7 +738,7 @@ async def approve(
     run_id: UUID | None = None,
 ) -> dict[str, Any]:
     row = await get_entity(db, Candidate, candidate_id)
-    await db.get(Grid, row.grid_id, with_for_update=True)
+    await get_entity(db, Grid, row.grid_id, with_for_update=True)
     locked = await db.get(Candidate, candidate_id, with_for_update=True, populate_existing=True)
     assert locked
     row = locked

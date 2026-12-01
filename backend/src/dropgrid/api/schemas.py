@@ -133,6 +133,7 @@ class GridDetail(GridRead):
     communities: list["GridCommunityRead"]
     community_count: int
     categories: list["CategoryCount"]
+    deleted_at: datetime | None
 
 
 class GridText(Input):
