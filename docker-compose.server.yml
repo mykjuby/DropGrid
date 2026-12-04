@@ -90,6 +90,11 @@ services:
     command: [python, -m, dropgrid.photos.reference_worker]
     mem_limit: 640m
     memswap_limit: 1280m
+  media-preparation:
+    <<: *backend
+    command: [python, -m, dropgrid.photos.preparation_worker]
+    mem_limit: 640m
+    memswap_limit: 1280m
   sender:
     <<: *backend
     profiles: [sender]

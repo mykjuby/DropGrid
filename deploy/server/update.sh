@@ -13,7 +13,7 @@ compose() {
 }
 compose build api frontend
 compose run --rm -T migrate < /dev/null
-compose up -d postgres api frontend worker reference-study
+compose up -d postgres api frontend worker reference-study media-preparation
 for attempt in $(seq 1 30); do
     if compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=5)"; then exit 0; fi
     sleep 2

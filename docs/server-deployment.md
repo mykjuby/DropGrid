@@ -31,6 +31,13 @@ background read/preparation workers. The sender is never started, VK writes stay
 false, write allowlist is empty and scheduled Discovery stays disabled. Instagram
 Direct is configured; no Apify/Graph key or post-October profile list is assumed.
 
+Grid media preparation uses the separate `media-preparation` service, running
+`dropgrid.photos.preparation_worker`. It consumes `media_preparation_jobs` with
+VK writes disabled and an empty write allowlist. The publication and reference
+workers do not consume this queue. Normal updates start this service alongside
+the other read-only workers. Check queue progress with
+`dropgrid-compose logs --tail 50 media-preparation`.
+
 Use `./deploy/server/update.sh` for future updates; it preserves the host override.
 The initial source backups and recovery result are under
 `/srv/dropgrid/backups/initial-2026-10-10/` and
