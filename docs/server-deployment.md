@@ -37,6 +37,9 @@ VK writes disabled and an empty write allowlist. The publication and reference
 workers do not consume this queue. Normal updates start this service alongside
 the other read-only workers. Check queue progress with
 `dropgrid-compose logs --tail 50 media-preparation`.
+On this 8 GiB host it has a 1280 MiB memory limit: visual inference and image
+decoding exceeded the historical 640 MiB cap and caused OOM restarts. Preparation
+concurrency remains one; interrupted jobs are reclaimed after their lease expires.
 
 Use `./deploy/server/update.sh` for future updates; it preserves the host override.
 The initial source backups and recovery result are under
