@@ -94,6 +94,12 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
             )
         ).all()
         for row, name, domain in rows:
+            partial_media = (
+                isinstance(row, MediaPreparationJob)
+                and row.state == "transient"
+                and row.error_code == "media_context_incomplete"
+                and bool(row.result)
+            )
             actual = row.kind if isinstance(row, PhotoOperationJob) else kind
             stage = row.stage if isinstance(row, PhotoOperationJob) else row.state
             counters: dict[str, int] = (
@@ -124,8 +130,15 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 if prefix
                 else None
             )
+            if partial_media:
+                reference_count = (row.result or {}).get("reference_count")
+                reference_target = (row.result or {}).get("reference_target")
+                current = reference_count if isinstance(reference_count, int) else 0
+                total = reference_target if isinstance(reference_target, int) else 0
             state: Literal["queued", "running", "waiting", "success", "warning", "failed"] = (
-                "failed"
+                "warning"
+                if partial_media
+                else "failed"
                 if row.state == "failed" or row.error_code
                 else "queued"
                 if row.state == "queued"
@@ -145,7 +158,9 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                     kind=actual,
                     label=f"{LABELS[actual]} · {name or domain}",
                     state=state,
-                    stage=STAGES.get(stage, "Выполняется"),
+                    stage="Недостаточно референсов"
+                    if partial_media
+                    else STAGES.get(stage, "Выполняется"),
                     current=current,
                     total=total,
                     percent=min(100, max(0, current * 100 / total)) if total else None,
@@ -154,7 +169,13 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                     updated_at=row.updated_at,
                     elapsed_seconds=max(0, int(((finish or utcnow()) - start).total_seconds())),
                     target_url=f"/communities/{row.community_id}",
-                    message="Операция не завершена. Проверьте доступ и повторите вручную."
+                    message=(
+                        f"Собрано {current} из {total} референсных фото. Найденные фото сохранены. "
+                        "Для готовности нужно больше подходящих свежих фото сообщества. "
+                        "Автоматический повтор не запланирован."
+                    )
+                    if partial_media
+                    else "Операция не завершена. Проверьте доступ и повторите вручную."
                     if state == "failed"
                     else "Pinterest недоступен — использован резервный источник"
                     if row.result and "pinterest_fallback_used" in row.result.get("warnings", [])

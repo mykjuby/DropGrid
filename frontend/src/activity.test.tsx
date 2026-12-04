@@ -81,6 +81,32 @@ it("notifies completion from the global poll on any page", async () => {
     await screen.findByRole("status", {}, { timeout: 5000 }),
   ).toHaveTextContent("Готово: Сравнение фото · Honda");
 });
+it("explains partial media preparation as a warning with saved photo counts", async () => {
+  vi.spyOn(activityApi, "list")
+    .mockResolvedValueOnce([{ ...row, kind: "media", label: "Подготовка медиа · xabkr" }])
+    .mockResolvedValue([
+      {
+        ...row,
+        kind: "media",
+        label: "Подготовка медиа · xabkr",
+        state: "warning",
+        current: 9,
+        total: 12,
+        message: "Собрано 9 из 12 референсных фото. Найденные фото сохранены.",
+      },
+    ]);
+  render(
+    <MemoryRouter>
+      <ActivityProvider><ActivityIndicator /></ActivityProvider>
+    </MemoryRouter>,
+  );
+  await screen.findByText(/1 процесса/);
+  const notice = await screen.findByRole("status", {}, { timeout: 5000 });
+  expect(notice).toHaveTextContent("С предупреждением: Подготовка медиа · xabkr");
+  expect(notice).toHaveTextContent("9 из 12");
+  expect(notice).not.toHaveTextContent("Не завершено");
+  expect(notice).not.toHaveTextContent("Готово:");
+});
 it("shows moderation waiting without an active spinner, progress or zero-second duration", async () => {
   vi.spyOn(activityApi, "list").mockResolvedValue([
     {

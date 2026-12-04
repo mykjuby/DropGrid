@@ -46,7 +46,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
             !["queued", "running"].includes(row.state)
           )
             setNotice(
-              `${row.state === "failed" ? "Не завершено" : row.state === "waiting" ? "Ожидание" : "Готово"}: ${row.label}${row.current ? ` · ${row.current}` : ""}`,
+              `${row.state === "failed" ? "Не завершено" : row.state === "waiting" ? "Ожидание" : row.state === "warning" ? "С предупреждением" : "Готово"}: ${row.label}${row.message ? ` — ${row.message}` : row.current ? ` · ${row.current}` : ""}`,
             );
         }
         previous.current = new Map(rows.map((row) => [row.id, row.state]));

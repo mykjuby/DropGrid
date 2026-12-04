@@ -103,6 +103,50 @@ async def test_activity_api_only_safe_read_model(client, sessions):
     assert "result" not in item and "payload" not in item
 
 
+@pytest.mark.parametrize(
+    ("state", "error_code", "expected"),
+    [
+        ("transient", "media_context_incomplete", "warning"),
+        ("failed", "vk_account_unavailable", "failed"),
+        ("transient", "media_preparation_temporary_failure", "failed"),
+    ],
+)
+async def test_media_activity_explains_partial_references(
+    client, sessions, state, error_code, expected
+):
+    from dropgrid.db.models import Account, Grid, MediaPreparationJob
+
+    async with sessions() as session, session.begin():
+        account = Account(name="Test")
+        grid = Grid(name="Test")
+        community = Community(domain="xabkr", name="khabarovskiy kray♡")
+        session.add_all([account, grid, community])
+        await session.flush()
+        job = MediaPreparationJob(
+            grid_id=grid.id,
+            community_id=community.id,
+            account_id=account.id,
+            state=state,
+            error_code=error_code,
+            result={"reference_count": 9, "reference_target": 12, "private": "untrusted secret"},
+        )
+        session.add(job)
+        await session.flush()
+        jid = job.id
+    response = await client.get("/api/v1/activity")
+    item = next(row for row in response.json() if row["id"] == f"media:{jid}")
+    assert item["state"] == expected
+    assert "secret" not in response.text
+    if expected == "warning":
+        assert item["current"] == 9 and item["total"] == 12
+        assert item["stage"] == "Недостаточно референсов"
+        assert "9 из 12" in item["message"] and "сохранены" in item["message"]
+        assert "Автоматический повтор не запланирован" in item["message"]
+    async with sessions() as session:
+        unchanged = await session.get(MediaPreparationJob, jid)
+        assert unchanged.state == state and unchanged.error_code == error_code
+
+
 async def test_archive_job_routes_progress_and_recovers_read_result(sessions, monkeypatch):
     from dropgrid.photos.reference_schemas import ArchiveSyncRead
 
