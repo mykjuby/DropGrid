@@ -70,6 +70,32 @@ def test_reject_bad_pin(field, value):
         pin_candidate(row, 0)
 
 
+def test_accept_opaque_anonymous_pin_identity():
+    identity = "e1_AfqPShyro2ANvF_UKY83fB0hylBOrRfr-3MNdc2jxMHEr64Lbs9K"
+    row = pin()
+    row.update(id=identity, url=f"https://www.pinterest.com/pin/{identity}/")
+    photo = pin_candidate(row, 0)
+    assert photo.provider_asset_id == identity
+    assert photo.source_page_url == row["url"]
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        "e1_",
+        "e1_" + "a" * 98,
+        "e1_" + "a" * 20 + "/other",
+        "e1_" + "a" * 20 + "?secret=x",
+        "e1_" + "a" * 20 + "%2fother",
+    ],
+)
+def test_reject_unsafe_or_unbounded_opaque_pin_identity(identity):
+    row = pin()
+    row.update(id=identity, url=f"https://www.pinterest.com/pin/{identity}/")
+    with pytest.raises(PhotoError):
+        pin_candidate(row, 0)
+
+
 async def test_apify_bearer_contract_no_retries_and_safe_errors():
     requests = []
 

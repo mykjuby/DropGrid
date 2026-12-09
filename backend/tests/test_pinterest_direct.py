@@ -52,6 +52,25 @@ def test_parser_ignores_non_image_bad_and_duplicate_rows():
     assert pin.image_url.startswith("https://i.pinimg.com/")
 
 
+async def test_live_anonymous_opaque_ids_survive_search_and_candidate_validation():
+    from dropgrid.photos.domain import PhotoSearch
+    from dropgrid.photos.pinterest import PinterestPhotoProvider
+
+    identity = "e1_AfqPShyro2ANvF_UKY83fB0hylBOrRfr-3MNdc2jxMHEr64Lbs9K"
+
+    def handle(request):
+        if request.url.path == "/":
+            return httpx.Response(200, text="public")
+        return httpx.Response(200, json=envelope([wire(identity)]))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        backend = PinterestDirectBackend(client)
+        result = await PinterestPhotoProvider(backend).search(PhotoSearch(query="honda accord"))
+        assert [p.provider_asset_id for p in result.candidates] == [identity]
+        assert result.candidates[0].source_page_url.endswith(f"/pin/{identity}/")
+        assert backend.stats["honda accord"]["valid_image_pins"] == 1
+
+
 async def test_anonymous_handshake_pagination_limit_and_no_cookie_persistence(monkeypatch):
     monkeypatch.setattr(
         "dropgrid.photos.pinterest_direct.time.time_ns", lambda: 1791500000123000000

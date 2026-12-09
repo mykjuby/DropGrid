@@ -93,7 +93,9 @@ def pin_candidate(row: dict[str, object], position: int) -> PhotoCandidate:
     identity = str(row.get("id", row.get("pinId", "")))
     page, image = row.get("url", row.get("pinUrl")), row.get("imageUrl")
     if (
-        not re.fullmatch(r"[0-9]{5,30}", identity)
+        # Anonymous feeds also return opaque, URL-safe e1_ Pin identities.
+        # Keep them intact, as upstream does; they are not numeric database IDs.
+        not re.fullmatch(r"(?:[0-9]{5,30}|e1_[A-Za-z0-9_-]{20,97})", identity)
         or not isinstance(page, str)
         or not isinstance(image, str)
     ):
