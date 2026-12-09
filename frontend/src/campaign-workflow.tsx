@@ -62,6 +62,7 @@ const attentionNames: Record<string, string> = {
   pinterest_unavailable: "Pinterest недоступен",
   operator_disliked: "Вы поставили 👎",
   community_unavailable: "Группа недоступна",
+  account_capacity_exhausted: "Отложено: исчерпана квота подходящих аккаунтов",
   preparation_error: "Ошибка подготовки",
   no_candidates: "Нет подходящих кандидатов",
   no_references: "Нет совместимых референсов",
