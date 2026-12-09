@@ -88,8 +88,8 @@ services:
   reference-study:
     <<: *backend
     command: [python, -m, dropgrid.photos.reference_worker]
-    mem_limit: 640m
-    memswap_limit: 1280m
+    mem_limit: 1536m
+    memswap_limit: 2048m
   media-preparation:
     <<: *backend
     command: [python, -m, dropgrid.photos.preparation_worker]

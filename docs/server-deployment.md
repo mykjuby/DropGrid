@@ -40,6 +40,9 @@ the other read-only workers. Check queue progress with
 On this 8 GiB host it has a 1280 MiB memory limit: visual inference and image
 decoding exceeded the historical 640 MiB cap and caused OOM restarts. Preparation
 concurrency remains one; interrupted jobs are reclaimed after their lease expires.
+The `reference-study` campaign/photo-planning worker has a separate 1536 MiB
+limit: its previous 640 MiB limit also caused OOM kills during Pinterest photo
+materialization. Sender remains disabled independently of these memory limits.
 
 Use `./deploy/server/update.sh` for future updates; it preserves the host override.
 The initial source backups and recovery result are under
