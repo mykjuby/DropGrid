@@ -64,6 +64,7 @@ async def patch_campaign(session: AsyncSession, campaign_id: UUID, data: Campaig
     if "track_url" in values or "track_owner_id" in values or "track_audio_id" in values:
         audio = parse_vk_audio_reference(data.track_url or campaign.track_url)
         values.update(track_owner_id=audio.owner_id, track_audio_id=audio.media_id)
+        campaign.vk_audio_fingerprint = None
     for key, value in values.items():
         setattr(campaign, key, value)
     await session.flush()

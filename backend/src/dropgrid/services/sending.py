@@ -65,7 +65,8 @@ from dropgrid.services.account_pools import (
 from dropgrid.services.campaigns import locked_campaign
 from dropgrid.services.catalog import ConflictError, NotFoundError, get_entity
 from dropgrid.services.category_genders import UNPLACED, Placement, placements
-from dropgrid.services.publication import attachments, record_suggested_submission
+from dropgrid.services.publication import record_suggested_submission
+from dropgrid.services.vk_audio_identity import verify_suggestion_receipt
 
 # Session-level PostgreSQL lock bounds ALL sender processes to one pipeline globally.
 # It is held on a dedicated AUTOCOMMIT connection: never a transaction over HTTP.
@@ -688,16 +689,7 @@ class CampaignSender:
         if len(matching) != 1:
             raise VKProtocolError("wall.getById", "Suggestion not yet visible")
         post = matching[0]
-        photos, audio = attachments(post, "photo"), attachments(post, "audio")
-        if (
-            post.owner_id != -community.vk_group_id
-            or post.from_id != account.vk_user_id
-            or post.post_type != "suggest"
-            or len(photos) != 1
-            or photos[0][0] != -community.vk_group_id
-            or (audio and audio != [(campaign.track_owner_id, campaign.track_audio_id)])
-        ):
-            raise VKProtocolError("wall.getById", "Suggestion identity could not be verified")
+        anchor = verify_suggestion_receipt(claim, campaign, community, account, post)
         async with self.sessions() as session, session.begin():
             row = await session.scalar(
                 select(Submission)
@@ -710,6 +702,10 @@ class CampaignSender:
             )
             if row is None:
                 return
+            if anchor and campaign.vk_audio_fingerprint is None:
+                locked = await session.get(Campaign, campaign.id, with_for_update=True)
+                if locked and locked.vk_audio_fingerprint is None:
+                    locked.vk_audio_fingerprint = anchor
             await record_suggested_submission(
                 session,
                 row,

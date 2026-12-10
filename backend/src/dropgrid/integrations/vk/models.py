@@ -79,6 +79,7 @@ class WallPostDetails(ResponseModel):
     date: int | None = None
     post_type: str | None = None
     is_pinned: int | None = None
+    is_deleted: bool | int = False
     text: str = Field(default="", repr=False)
     attachments: list[dict[str, Any]] = Field(default_factory=list, repr=False)
 

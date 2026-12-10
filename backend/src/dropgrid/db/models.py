@@ -346,6 +346,9 @@ class Campaign(Identity, Base):
     track_url: Mapped[str] = mapped_column(Text)
     track_owner_id: Mapped[int | None] = mapped_column(BigInteger)
     track_audio_id: Mapped[int | None] = mapped_column(BigInteger)
+    # Pinned only from an exact requested audio ID in a verified receipt.
+    # No URLs, access keys or raw VK objects.
+    vk_audio_fingerprint: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     caption: Mapped[str | None] = mapped_column(Text)
     status: Mapped[CampaignStatus] = mapped_column(
         Enum(CampaignStatus, name="campaign_status"), default=CampaignStatus.draft

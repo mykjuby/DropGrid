@@ -186,3 +186,34 @@ active sending in the UI, while preserving the original status totals and DB row
 If only manual-review sends remain, the campaign activity is a warning as well.
 `wall_post_outcome_unknown` is similarly shown as manual review and must not resend.
 Matching audio artist/title/duration alone does not establish interchangeable IDs.
+
+## VK audio copies and receipt reconciliation
+
+Live official wall responses can return a different audio `(owner_id, id)` while
+`track_id`, `file_id` and `release_audio_id` remain identical. Exact owner/audio IDs
+are accepted as before, but an audio copy now requires **all three** recording
+identifiers to match a pinned Campaign fingerprint. The pin can only originate
+from the exact requested audio ID in a fully verified suggestion receipt. It is
+cleared on a draft track change and tied to the requested IDs. Missing recording
+fields, absent audio, different recordings, deleted posts and wrong author/wall
+remain unverified. Artist/title/duration and stream URLs are never match criteria.
+Only fixed recording hashes and numeric identifiers are stored; URLs, access keys
+and raw audio objects are excluded. Recording fields are response-observed and
+optional: if VK omits them, changed IDs fail closed.
+
+For old campaigns, `receipt_reconciliation.pin_audio_anchor` can pin from an
+already verified exact-ID suggestion. `reconcile_receipt` reads an existing saved
+receipt and uses the same content validation and normal receipt-recording service.
+It never resets GUIDs, upload attempts or readback counters, never calls a VK write,
+and does not touch unknown write outcomes without a receipt. A verified receipt
+enters publication monitoring using VK's actual canonical photo/audio IDs. Deleted
+or degraded receipts stay unresolved; they must not be blindly resent or classified
+as published just because the old object disappeared. Recovery is idempotent and
+skips active leases or concurrently changed receipts.
+
+If VK returns a publication notification with the original suggestion ID embedded
+in its photo, `reconcile_published_receipt` can recover the new published ID. It
+requires that explicit mapping, a fresh `wall.getById` confirming wall/type/date/
+photo and the pinned recording identity. Missing mappings or conflicting media
+stay unresolved. It stores the real publication time without inventing a missing
+historical submission time, records media usage once, and never sends another post.

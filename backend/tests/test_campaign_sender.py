@@ -156,6 +156,7 @@ def mock(
     access=None,
     after_join=None,
     join_error=None,
+    audio_fields=None,
 ):
     seen = []
     photo = {"owner_id": -GROUP, "id": 100}
@@ -170,6 +171,7 @@ def mock(
             {"type": "audio", "audio": {"owner_id": 2000410139, "id": 456245636}},
         ],
     }
+    post["attachments"][1]["audio"].update(audio_fields or {})
     reads = 0
     joined = False
 
@@ -1085,3 +1087,168 @@ async def test_join_failure_never_retried_or_uploaded(sessions, tmp_path, failur
     assert (await get(sessions, data[3][0])).status == SubmissionStatus.failed
     expected = "suggestion_access_denied" if failure == 15 else "community_join_failed"
     assert (await get(sessions, data[3][0])).error_code == expected
+
+
+async def test_exact_receipt_pins_recording_and_next_copy_is_verified(sessions, tmp_path):
+    data = await seed(sessions, tmp_path, count=2)
+    await start(sessions, data)
+    fields = {"track_id": 12345, "file_id": "same-file", "release_audio_id": "same-release"}
+    sender, seen, post = mock(sessions, data[-1], audio_fields=fields)
+    assert await sender.tick(data[3][0])
+    campaign = await get(sessions, data[0], Campaign)
+    assert campaign.vk_audio_fingerprint["track_id"] == 12345
+    original = sender.client.create_wall_post
+
+    async def remapped(params, **kwargs):
+        receipt = await original(params, **kwargs)
+        post["attachments"][1]["audio"].update(owner_id=2000000001, id=456241111)
+        return receipt
+
+    sender.client.create_wall_post = remapped
+    await due(sessions, data[3][1])
+    assert await sender.tick(data[3][1])
+    row = await get(sessions, data[3][1])
+    assert row.status == SubmissionStatus.submitted
+    assert (row.vk_audio_owner_id, row.vk_audio_id) == (2000000001, 456241111)
+    assert [m for m, _ in seen].count("wall.post") == 2
+
+
+async def test_read_only_reconciliation_uses_receipt_without_resending(sessions, tmp_path):
+    from dropgrid.services.receipt_reconciliation import pin_audio_anchor, reconcile_receipt
+
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    fields = {"track_id": 12345, "file_id": "same-file", "release_audio_id": "same-release"}
+    sender, seen, post = mock(sessions, data[-1], audio_fields=fields)
+    sid = data[3][0]
+    assert await sender.tick(sid)
+    # Emulate an older campaign whose exact-ID receipt predates the new column.
+    async with sessions() as session, session.begin():
+        campaign = await session.get(Campaign, data[0])
+        campaign.vk_audio_fingerprint = None
+    seen.clear()
+    assert await pin_audio_anchor(sessions, sender.client, Tokens(), sid)
+    assert [m for m, _ in seen] == ["wall.getById"]
+    # Restore a quarantined receipt without resetting GUID or upload attempts.
+    async with sessions() as session, session.begin():
+        row = await session.get(Submission, sid)
+        row.status = SubmissionStatus.sending
+        row.vk_send_phase = "readback_pending"
+        row.vk_send_readback_attempts = 6
+        row.error_code = "suggestion_readback_exhausted"
+        row.vk_suggested_post_id = None
+        row.submitted_at = None
+        asset = await session.get(MediaAsset, data[2])
+        asset.usage_count = 0
+    post["attachments"][1]["audio"].update(owner_id=2000000001, id=456241111)
+    seen.clear()
+    assert await reconcile_receipt(sessions, sender.client, Tokens(), sid) == "verified"
+    row = await get(sessions, sid)
+    assert row.status == SubmissionStatus.submitted and row.vk_send_phase == "verified"
+    assert row.vk_send_guid == sid and row.attempt_count == 1
+    assert row.vk_send_readback_attempts == 6 and row.vk_send_receipt_post_id == 42
+    assert (await get(sessions, data[2], MediaAsset)).usage_count == 1
+    assert await reconcile_receipt(sessions, sender.client, Tokens(), sid) == "not_eligible"
+    assert [m for m, _ in seen] == ["wall.getById"]
+    assert (await get(sessions, data[2], MediaAsset)).usage_count == 1
+
+
+@pytest.mark.parametrize("kind", ["missing_photo", "deleted", "wrong_recording", "unknown_write"])
+async def test_reconciliation_does_not_invent_success(sessions, tmp_path, kind):
+    from dropgrid.services.receipt_reconciliation import reconcile_receipt
+
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sid = data[3][0]
+    sender, seen, post = mock(sessions, data[-1])
+    async with sessions() as session, session.begin():
+        row = await session.get(Submission, sid)
+        row.status = SubmissionStatus.sending
+        row.vk_send_phase = "readback_pending" if kind != "unknown_write" else "wall_post_started"
+        row.vk_send_receipt_post_id = 42 if kind != "unknown_write" else None
+        row.vk_send_guid = sid
+        row.attempt_count = 1
+        row.vk_send_readback_attempts = 6
+    if kind == "missing_photo":
+        post["attachments"] = post["attachments"][1:]
+    if kind == "deleted":
+        post["is_deleted"] = True
+    if kind == "wrong_recording":
+        post["attachments"][1]["audio"]["id"] = 999
+    result = await reconcile_receipt(sessions, sender.client, Tokens(), sid)
+    assert result == (
+        "unavailable"
+        if kind == "deleted"
+        else "not_eligible"
+        if kind == "unknown_write"
+        else "needs_review"
+    )
+    assert (await get(sessions, sid)).status == SubmissionStatus.sending
+    assert all(m == "wall.getById" for m, _ in seen)
+    assert (await get(sessions, data[2], MediaAsset)).usage_count == 0
+
+
+@pytest.mark.parametrize(
+    "bad", [None, "old_id", "new_id", "photo", "recording", "wall", "date", "active_lease"]
+)
+async def test_publication_recovery_requires_explicit_link_and_actual_post(sessions, tmp_path, bad):
+    from dropgrid.integrations.vk.models import VKNotification
+    from dropgrid.services.receipt_reconciliation import reconcile_published_receipt
+
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sid = data[3][0]
+    sender, seen, post = mock(sessions, data[-1])
+    async with sessions() as session, session.begin():
+        row = await session.get(Submission, sid)
+        row.status = SubmissionStatus.sending
+        row.vk_send_phase = "readback_pending"
+        row.vk_send_receipt_post_id = 42
+        row.vk_send_guid = sid
+        row.vk_send_readback_attempts = 6
+        row.vk_send_started_at = utcnow() - timedelta(minutes=5)
+        if bad == "active_lease":
+            row.vk_send_lease_until = utcnow() + timedelta(minutes=5)
+    post["id"] = 900
+    post["post_type"] = "post"
+    post["from_id"] = -GROUP
+    event = VKNotification(
+        type="wall_publish",
+        date=post["date"],
+        feedback={
+            "id": 900,
+            "owner_id": -GROUP,
+            "to_id": -GROUP,
+            "attachments": [
+                {"type": "photo", "photo": {"owner_id": -GROUP, "id": 100, "post_id": 42}},
+            ],
+        },
+    )
+    if bad == "old_id":
+        event.feedback["attachments"][0]["photo"]["post_id"] = 41
+    if bad == "new_id":
+        event.feedback["id"] = 901
+    if bad == "photo":
+        event.feedback["attachments"][0]["photo"]["id"] = 999
+    if bad == "recording":
+        post["attachments"][1]["audio"]["id"] = 999
+    if bad == "wall":
+        post["owner_id"] = -GROUP - 1
+    if bad == "date":
+        post["date"] = int((utcnow() - timedelta(days=2)).timestamp())
+    result = await reconcile_published_receipt(sessions, sender.client, Tokens(), sid, event)
+    row = await get(sessions, sid)
+    if bad is None:
+        assert result == "verified" and row.status == SubmissionStatus.published
+        assert row.vk_published_post_id == 900 and row.vk_suggested_post_id == 42
+        assert row.published_at and row.submitted_at is None and row.vk_suggested_at is None
+        assert row.vk_send_guid == sid and row.vk_send_readback_attempts == 6
+        assert (
+            await reconcile_published_receipt(sessions, sender.client, Tokens(), sid, event)
+            == "not_eligible"
+        )
+        assert (await get(sessions, data[2], MediaAsset)).usage_count == 1
+    else:
+        assert result != "verified" and row.status == SubmissionStatus.sending
+        assert (await get(sessions, data[2], MediaAsset)).usage_count == 0
+    assert all(m == "wall.getById" for m, _ in seen)
