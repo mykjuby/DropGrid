@@ -293,10 +293,15 @@ async def preflight(
         and not incomplete
         and not review_pending
         and all(
-            row.status == SubmissionStatus.pending
+            (
+                row.status == SubmissionStatus.pending
+                or (
+                    row.status == SubmissionStatus.skipped and reason == CAMPAIGN_COMMUNITY_EXCLUDED
+                )
+            )
             and row.vk_send_phase in {None, "queued"}
             and row.vk_send_receipt_post_id is None
-            for row, _ in selected
+            for row, reason in selected
         )
     )
     return {
