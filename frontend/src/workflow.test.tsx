@@ -173,6 +173,8 @@ it("renders submission status, empty assignments and safe result links", () => {
           id: "s2",
           status: "published",
           published_post_url: "https://vk.ru/wall-1_2",
+          error_code: "published_audio_unverified",
+          error_message: "Публикация найдена, но VK не подтверждает исходный трек.",
         },
       ]}
     />,
@@ -181,6 +183,7 @@ it("renders submission status, empty assignments and safe result links", () => {
   expect(screen.getByText("Нужна проверка")).toBeInTheDocument();
   expect(screen.queryByText("SENDING")).not.toBeInTheDocument();
   expect(screen.getByText("Опубликовано")).toBeInTheDocument();
+  expect(screen.getByText(/VK не подтверждает исходный трек/)).toBeInTheDocument();
   expect(screen.getByRole("link")).toHaveAttribute(
     "href",
     "https://vk.ru/wall-1_2",

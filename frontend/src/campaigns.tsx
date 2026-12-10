@@ -559,13 +559,18 @@ export function SubmissionTable({
               <td>{s.attempt_count}</td>
               <td>
                 {s.published_post_url ? (
-                  <a
-                    href={s.published_post_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Публикация ↗
-                  </a>
+                  <>
+                    <a
+                      href={s.published_post_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Публикация ↗
+                    </a>
+                    {s.error_code === "published_audio_unverified" && (
+                      <span className="short-error">{s.error_message}</span>
+                    )}
+                  </>
                 ) : s.error_code === "suggestion_withdrawn" ? (
                   <span className="short-error">
                     Удалено ботом: не опубликовали вовремя, перед новой

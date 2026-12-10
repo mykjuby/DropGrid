@@ -7,6 +7,7 @@ from dropgrid.services.workflow import safe_result
     "code",
     [
         "photo_upload_invalid_response",
+        "published_audio_unverified",
         "photo_upload_retry",
         "send_preflight_failed",
         "suggestion_access_denied",

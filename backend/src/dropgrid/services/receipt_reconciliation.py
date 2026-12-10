@@ -197,7 +197,6 @@ async def reconcile_published_receipt(
             or date > utcnow() + timedelta(minutes=1)
         ):
             return "needs_review"
-        verify_audio_recording(campaign, post)
     except VKError:
         return "needs_review"
     async with sessions() as session, session.begin():
@@ -213,7 +212,14 @@ async def reconcile_published_receipt(
             return "not_eligible"
         current_campaign = await session.get(Campaign, campaign.id, with_for_update=True)
         assert current_campaign is not None
-        verify_audio_recording(current_campaign, post)
+        # Publication identity is proved by the explicit receipt/photo mapping.
+        # As in PublicationMonitor, audio is evidence, not proof of publication:
+        # an admin may remove/change it after accepting the suggestion.
+        try:
+            verify_audio_recording(current_campaign, post)
+            audio_match = True
+        except VKProtocolError:
+            audio_match = False
         duplicate = await session.scalar(
             select(Submission.id)
             .join(Community)
@@ -229,7 +235,8 @@ async def reconcile_published_receipt(
             return "needs_review"
         locked.vk_suggested_post_id = link.suggested_id
         locked.vk_canonical_photo_owner_id, locked.vk_canonical_photo_id = link.photo
-        locked.vk_audio_owner_id, locked.vk_audio_id = attachments(post, "audio")[0]
+        audio = attachments(post, "audio")
+        locked.vk_audio_owner_id, locked.vk_audio_id = audio[0] if len(audio) == 1 else (None, None)
         locked.vk_published_post_id = post.id
         locked.published_post_url = f"https://vk.com/wall-{link.group}_{post.id}"
         locked.published_at = date
@@ -240,13 +247,15 @@ async def reconcile_published_receipt(
         locked.vk_send_next_at = None
         locked.vk_send_lease_token = locked.vk_send_lease_until = None
         locked.error_code = locked.error_message = None
+        if not audio_match:
+            locked.error_code = "published_audio_unverified"
         locked.vk_monitor_evidence = {
             "source": "wall_publish",
             "result": "verified",
             "notification_match": True,
             "notification_photo_match": True,
             "notification_community_match": True,
-            "audio_match": True,
+            "audio_match": audio_match,
         }
         if locked.media_asset_id:
             await session.execute(

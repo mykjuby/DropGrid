@@ -217,3 +217,10 @@ requires that explicit mapping, a fresh `wall.getById` confirming wall/type/date
 photo and the pinned recording identity. Missing mappings or conflicting media
 stay unresolved. It stores the real publication time without inventing a missing
 historical submission time, records media usage once, and never sends another post.
+
+Publication and recording fidelity are separate outcomes: the explicit old/new
+receipt mapping plus confirmed photo/wall/date proves publication even if an
+admin changed or removed its audio. As in the normal Publication Monitor, this
+records `published`, but sets safe `published_audio_unverified`/`audio_match=false`
+and shows a warning next to the real publication link. Pending suggestions still
+require the full recording check; missing audio never confirms a pending receipt.

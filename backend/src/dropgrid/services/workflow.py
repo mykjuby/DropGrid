@@ -248,6 +248,7 @@ async def campaign_stats(session: AsyncSession, campaign_id: UUID) -> CampaignSt
 def safe_result(code: str | None, message: str | None) -> tuple[str | None, str | None]:
     """Expose known local categories; never return arbitrary stored error messages."""
     messages = {
+        "published_audio_unverified": "Публикация найдена, но VK не подтверждает исходный трек.",
         "photo_upload_invalid_response": "VK не подтвердил загрузку фото. Пост не отправлен.",
         "photo_upload_retry": "Сбой загрузки фото в VK. Ожидается повторная попытка.",
         "send_preflight_failed": "Не удалось подготовить отправку. Пост не отправлен.",

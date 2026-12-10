@@ -1189,7 +1189,18 @@ async def test_reconciliation_does_not_invent_success(sessions, tmp_path, kind):
 
 
 @pytest.mark.parametrize(
-    "bad", [None, "old_id", "new_id", "photo", "recording", "wall", "date", "active_lease"]
+    "bad",
+    [
+        None,
+        "old_id",
+        "new_id",
+        "photo",
+        "recording",
+        "missing_audio",
+        "wall",
+        "date",
+        "active_lease",
+    ],
 )
 async def test_publication_recovery_requires_explicit_link_and_actual_post(sessions, tmp_path, bad):
     from dropgrid.integrations.vk.models import VKNotification
@@ -1232,14 +1243,18 @@ async def test_publication_recovery_requires_explicit_link_and_actual_post(sessi
         event.feedback["attachments"][0]["photo"]["id"] = 999
     if bad == "recording":
         post["attachments"][1]["audio"]["id"] = 999
+    if bad == "missing_audio":
+        post["attachments"] = post["attachments"][:1]
     if bad == "wall":
         post["owner_id"] = -GROUP - 1
     if bad == "date":
         post["date"] = int((utcnow() - timedelta(days=2)).timestamp())
     result = await reconcile_published_receipt(sessions, sender.client, Tokens(), sid, event)
     row = await get(sessions, sid)
-    if bad is None:
+    if bad in (None, "recording", "missing_audio"):
         assert result == "verified" and row.status == SubmissionStatus.published
+        assert row.vk_monitor_evidence["audio_match"] is (bad is None)
+        assert row.error_code == (None if bad is None else "published_audio_unverified")
         assert row.vk_published_post_id == 900 and row.vk_suggested_post_id == 42
         assert row.published_at and row.submitted_at is None and row.vk_suggested_at is None
         assert row.vk_send_guid == sid and row.vk_send_readback_attempts == 6
