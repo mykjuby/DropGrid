@@ -17,6 +17,7 @@ export type Activity = {
   elapsed_seconds: number;
   target_url: string;
   message: string | null;
+  next_attempt_at?: string | null;
   counters: Record<string, number>;
 };
 export const activityApi = {
@@ -186,6 +187,9 @@ export function ActivityCard({ row }: { row: Activity }) {
         </p>
       )}
       {row.message && <p>{row.message}</p>}
+      {row.next_attempt_at && (
+        <p>Следующая попытка: {new Date(row.next_attempt_at).toLocaleString()}</p>
+      )}
     </article>
   );
 }

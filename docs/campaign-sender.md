@@ -28,6 +28,19 @@ Every intended row must have a valid, enabled local JPEG whose hash and dimensio
 agree with MediaAsset; rows without an assigned photo are skipped (`media_missing`). Preflight never contacts VK. Start
 only queues work; it does not enable writes or start a process.
 
+## Upload retries
+
+Upload-server HTTP/transport failures and replies with empty photos, invalid JSON
+or invalid upload fields do not immediately discard a community. Before any
+`wall.post` call, these failures remain pending with at most three total upload
+attempts: retry after 15 minutes, then 30 minutes. Each attempt obtains a fresh
+`photos.getWallUploadServer` URL. Other due communities can proceed during that
+wait. Activity shows the next attempt time instead of a failed operation.
+Explicit authorization, CAPTCHA and permission errors are not covered by this
+upload-response retry rule. An untrusted upload URL is never retried as a
+temporary server response. Once `wall.post` has started, existing receipt/unknown
+outcome handling applies; an upload retry must never replay a wall post.
+
 ## Choosing at preparation: photos only or suggest posts
 
 Preparation asks what to do: **Только подобрать фото** (`auto_send=false`, the

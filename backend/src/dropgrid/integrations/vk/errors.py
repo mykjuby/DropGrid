@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 
 class VKError(Exception):
@@ -73,6 +73,14 @@ class VKUploadTransportError(VKTransportError):
 
 class VKProtocolError(VKError):
     pass
+
+
+class VKUploadResponseError(VKProtocolError):
+    """An upload reply without a usable photo; contains no upstream data."""
+
+    def __init__(self, response_kind: Literal["invalid_json", "invalid_fields", "empty_photo"]):
+        super().__init__("photo.upload", "Upload server did not confirm the image")
+        self.response_kind = response_kind
 
 
 class VKWriteDisabledError(VKError):

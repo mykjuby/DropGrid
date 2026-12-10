@@ -227,6 +227,16 @@ async def test_activity_observes_sender_and_monitor_without_exposing_evidence(se
         assert "Отправка поста" in sending.label
         assert "Пост не отправлен" in sending.message
         assert "untrusted secret" not in str(items)
+    async with sessions() as session, session.begin():
+        row = await session.get(Submission, identity)
+        row.status = SubmissionStatus.pending
+        row.error_code = "photo_upload_retry"
+        row.vk_send_next_at = utcnow() + timedelta(minutes=15)
+    async with sessions() as session:
+        sending = next(item for item in await list_activity(session) if item.kind == "sending")
+        assert sending.state == "waiting" and sending.next_attempt_at is not None
+        assert "повторной загрузки" in sending.stage
+        assert "Ожидается повторная попытка" in sending.message
 
 
 async def test_activity_keeps_old_active_job_when_recent_history_is_full(sessions):

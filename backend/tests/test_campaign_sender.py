@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 from datetime import timedelta
 from io import BytesIO
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs
 
 import httpx
@@ -34,6 +35,7 @@ from dropgrid.domain.enums import (
     SubmissionStatus,
 )
 from dropgrid.integrations.vk.client import VKClient
+from dropgrid.integrations.vk.errors import VKProtocolError, VKUploadResponseError
 from dropgrid.integrations.vk.photos import WallPhotoUploader
 from dropgrid.photos.images import LocalMediaStorage
 from dropgrid.services.catalog import ConflictError
@@ -219,10 +221,11 @@ def mock(
         seen.append(("multipart", {}))
         assert "multipart/form-data" in request.headers["content-type"]
         assert b"mock-secret-token" not in request.content
-        if isinstance(upload_response, str):
-            return httpx.Response(200, text=upload_response)
-        if upload_response is not None:
-            return httpx.Response(200, json=upload_response)
+        response = upload_response() if callable(upload_response) else upload_response
+        if isinstance(response, str):
+            return httpx.Response(200, text=response)
+        if response is not None:
+            return httpx.Response(200, json=response)
         return httpx.Response(200, json={"server": 9, "photo": "uploaded", "hash": "private-hash"})
 
     client = VKClient(
@@ -278,10 +281,98 @@ async def test_invalid_upload_response_never_reaches_save_or_post(sessions, tmp_
     sender, seen, _ = mock(sessions, data[4], upload_response=response)
     assert await sender.tick(data[3][0])
     row = await get(sessions, data[3][0])
-    assert row.status == SubmissionStatus.failed
-    assert row.error_code == "photo_upload_invalid_response"
+    assert row.status == SubmissionStatus.pending
+    assert row.error_code == "photo_upload_retry"
+    assert utcnow() + timedelta(minutes=14) < row.vk_send_next_at
     assert row.vk_send_receipt_post_id is None and row.vk_photo_upload_id is None
     assert [method for method, _ in seen] == ["wall.get", "photos.getWallUploadServer", "multipart"]
+
+
+async def test_upload_retry_refreshes_server_and_posts_only_once(sessions, tmp_path):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    responses = iter([{}, {"server": 10, "photo": "accepted", "hash": "hash"}])
+    sender, seen, _ = mock(sessions, data[4], upload_response=lambda: next(responses))
+    sid = data[3][0]
+    assert await sender.tick(sid)
+    assert not await sender.tick(sid)
+    await due(sessions, sid)
+    assert await sender.tick(sid)
+    row = await get(sessions, sid)
+    assert row.status == SubmissionStatus.submitted and row.attempt_count == 2
+    assert row.error_code is None
+    methods = [method for method, _ in seen]
+    assert methods.count("photos.getWallUploadServer") == methods.count("multipart") == 2
+    assert methods.count("photos.saveWallPhoto") == methods.count("wall.post") == 1
+    assert not await sender.tick(sid)
+
+
+async def test_invalid_upload_retries_are_bounded(sessions, tmp_path):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(sessions, data[4], upload_response={})
+    sid = data[3][0]
+    for attempt in range(1, 4):
+        await due(sessions, sid)
+        assert await sender.tick(sid)
+        row = await get(sessions, sid)
+        assert row.attempt_count == attempt
+        if attempt < 3:
+            assert row.status == SubmissionStatus.pending
+            assert row.vk_send_next_at > utcnow() + timedelta(minutes=15 * attempt - 1)
+        else:
+            assert row.status == SubmissionStatus.failed
+            assert row.error_code == "photo_upload_invalid_response"
+            assert row.vk_send_next_at is None
+    assert not await sender.tick(sid)
+    assert sum(method == "photos.getWallUploadServer" for method, _ in seen) == 3
+    assert all(method not in {"photos.saveWallPhoto", "wall.post"} for method, _ in seen)
+
+
+@pytest.mark.parametrize("code", [5, 14, 15])
+async def test_declared_upload_auth_captcha_permission_errors_are_not_retried(
+    sessions, tmp_path, code
+):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(
+        sessions, data[4], upload_response={"error": {"error_code": code, "error_msg": "secret"}}
+    )
+    assert await sender.tick(data[3][0])
+    row = await get(sessions, data[3][0])
+    assert row.status == SubmissionStatus.failed and row.error_code == f"vk_error_{code}"
+    assert row.vk_send_next_at is None
+    assert all(method not in {"photos.saveWallPhoto", "wall.post"} for method, _ in seen)
+
+
+async def test_unsafe_upload_url_is_not_treated_as_transient(sessions, tmp_path):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, _, _ = mock(sessions, data[4])
+    sender.uploader.upload = AsyncMock(
+        side_effect=VKProtocolError("photo.upload", "Untrusted VK upload server URL")
+    )
+    assert await sender.tick(data[3][0])
+    row = await get(sessions, data[3][0])
+    assert row.status == SubmissionStatus.failed and row.vk_send_next_at is None
+
+
+async def test_upload_response_error_after_wall_boundary_never_reposts(sessions, tmp_path):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+
+    async def fail_at_wall(method, params):
+        if method == "wall.post":
+            raise VKUploadResponseError("invalid_fields")
+
+    sender, seen, _ = mock(sessions, data[4], hook=fail_at_wall)
+    sid = data[3][0]
+    assert await sender.tick(sid)
+    row = await get(sessions, sid)
+    assert row.error_code == "wall_post_outcome_unknown"
+    assert row.status == SubmissionStatus.sending and row.vk_send_next_at is None
+    await sender.tick(sid)
+    assert sum(method == "wall.post" for method, _ in seen) == 1
 
 
 @pytest.mark.parametrize(

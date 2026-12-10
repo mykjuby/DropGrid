@@ -42,6 +42,7 @@ from dropgrid.integrations.vk.errors import (
     VKProtocolError,
     VKRateLimitError,
     VKTransportError,
+    VKUploadResponseError,
     VKWriteDisabledError,
 )
 from dropgrid.integrations.vk.helpers import build_suggested_post_request
@@ -73,6 +74,7 @@ LEASE = timedelta(minutes=15)
 # its preflight reads every prepared photo file.
 AUTOSTART_RECHECK = timedelta(minutes=10)
 MAX_UPLOAD_ATTEMPTS = 3
+UPLOAD_RETRY_BASE_SECONDS = 15 * 60
 MAX_READBACK_ATTEMPTS = 6
 PRE_WALL = {"queued", "claimed", "photo_uploaded"}
 READBACK = {"receipt_received", "readback_pending"}
@@ -889,15 +891,23 @@ class CampaignSender:
                     vk_send_lease_until=None,
                 )
             else:
-                retry = (
+                delayed_upload_retry = isinstance(error, VKUploadResponseError) or (
                     isinstance(error, (VKTransportError, VKRateLimitError))
-                    and claim.attempt_count < MAX_UPLOAD_ATTEMPTS
+                    and error.method == "photo.upload"
+                )
+                retry = (
+                    isinstance(error, (VKTransportError, VKRateLimitError)) or delayed_upload_retry
+                ) and claim.attempt_count < MAX_UPLOAD_ATTEMPTS
+                retry_seconds = (
+                    UPLOAD_RETRY_BASE_SECONDS * 2 ** (claim.attempt_count - 1)
+                    if delayed_upload_retry
+                    else 60 * claim.attempt_count
                 )
                 code = (
                     "photo_upload_retry"
                     if retry
                     else "photo_upload_invalid_response"
-                    if isinstance(error, VKProtocolError) and error.method == "photo.upload"
+                    if isinstance(error, VKUploadResponseError)
                     else (
                         f"vk_error_{error.code}"
                         if error.code is not None
@@ -910,7 +920,7 @@ class CampaignSender:
                     vk_send_phase="queued",
                     error_code=code,
                     error_message="Sending precondition or photo upload failed",
-                    vk_send_next_at=utcnow() + timedelta(seconds=60 * claim.attempt_count),
+                    vk_send_next_at=utcnow() + timedelta(seconds=retry_seconds) if retry else None,
                     vk_send_lease_token=None,
                     vk_send_lease_until=None,
                 )

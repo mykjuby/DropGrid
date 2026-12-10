@@ -21,7 +21,9 @@ from dropgrid.integrations.vk.errors import (
     VKInputError,
     VKProtocolError,
     VKTransportError,
+    VKUploadResponseError,
     VKUploadTransportError,
+    api_error,
 )
 from dropgrid.integrations.vk.models import (
     SavedPhoto,
@@ -47,7 +49,7 @@ def upload_stage(stage: str) -> Iterator[dict[str, int | None]]:
     finally:
         logger.info(
             "vk_photo_stage stage=%s success=%s http_status=%s "
-            "transport_class=%s vk_code=%s duration_ms=%d error_class=%s",
+            "transport_class=%s vk_code=%s duration_ms=%d error_class=%s response_kind=%s",
             stage,
             failure is None,
             metadata["http_status"],
@@ -65,6 +67,7 @@ def upload_stage(stage: str) -> Iterator[dict[str, int | None]]:
             else "interrupted"
             if failure is not None
             else None,
+            failure.response_kind if isinstance(failure, VKUploadResponseError) else None,
         )
 
 
@@ -241,6 +244,7 @@ class WallPhotoUploader:
         with upload_stage("multipart") as stage_metadata:
             failure: VKTransportError | None = None
             uploaded: object = None
+            invalid_json = False
             try:
                 result = await self.http.post(
                     url,
@@ -260,12 +264,29 @@ class WallPhotoUploader:
                     try:
                         uploaded = result.json()
                     except ValueError:
-                        pass
+                        invalid_json = True
             if failure is not None:
                 raise failure
-            upload = parse_response(TypeAdapter(WallUploadResult), uploaded, "photo.upload")
-            if upload.photo.strip() in {"[]", "null"}:
-                raise VKProtocolError("photo.upload", "Upload server did not accept the image")
+            if invalid_json:
+                raise VKUploadResponseError("invalid_json")
+            if isinstance(uploaded, dict):
+                declared_error = uploaded.get("error")
+                declared_code = (
+                    declared_error.get("error_code")
+                    if isinstance(declared_error, dict)
+                    else uploaded.get("error_code")
+                )
+                if type(declared_code) is int and 0 < declared_code < 1_000_000:
+                    raise api_error("photo.upload", declared_code)
+            upload = None
+            try:
+                upload = parse_response(TypeAdapter(WallUploadResult), uploaded, "photo.upload")
+            except VKProtocolError:
+                pass
+            if upload is None:
+                raise VKUploadResponseError("invalid_fields")
+            if re.fullmatch(r"\[\s*\]|null", upload.photo.strip()):
+                raise VKUploadResponseError("empty_photo")
         with upload_stage("save_wall_photo") as saved_metadata:
             saved = await self.client.call(
                 "photos.saveWallPhoto",

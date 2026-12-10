@@ -73,6 +73,7 @@ class ActivityRead(BaseModel):
     elapsed_seconds: int
     target_url: str
     message: str | None = None
+    next_attempt_at: datetime | None = None
     counters: dict[str, int] = Field(default_factory=dict)
 
 
@@ -383,9 +384,18 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
         ):
             if start is None:
                 continue
+            upload_wait = (
+                kind == "sending"
+                and row.status.value == "pending"
+                and row.error_code == "photo_upload_retry"
+                and row.vk_send_next_at is not None
+                and row.vk_send_next_at > utcnow()
+            )
             state = (
                 "running"
                 if running
+                else "waiting"
+                if upload_wait
                 else "queued"
                 if kind == "sending" and row.status.value == "pending"
                 else "failed"
@@ -401,10 +411,13 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                         f" · {name} · {community_name or domain}"
                     ),
                     state=state,
-                    stage=STAGES.get(row.status.value, "Завершено"),
+                    stage="Ожидаем повторной загрузки фото"
+                    if upload_wait
+                    else STAGES.get(row.status.value, "Завершено"),
                     message=safe_result(row.error_code, row.error_message)[1]
-                    if kind == "sending" and row.status.value == "failed"
+                    if kind == "sending" and (row.status.value == "failed" or upload_wait)
                     else None,
+                    next_attempt_at=row.vk_send_next_at if upload_wait else None,
                     started_at=start,
                     updated_at=row.updated_at,
                     elapsed_seconds=max(

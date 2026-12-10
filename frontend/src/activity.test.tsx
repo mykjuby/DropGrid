@@ -25,6 +25,24 @@ const row = {
   counters: { photos: 12 },
 };
 afterEach(() => vi.useRealTimers());
+it("shows a scheduled upload retry as waiting without a spinner", () => {
+  render(
+    <MemoryRouter>
+      <ActivityCard
+        row={{
+          ...row,
+          kind: "sending",
+          state: "waiting",
+          stage: "Ожидаем повторной загрузки фото",
+          next_attempt_at: "2026-12-10T12:00:00Z",
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("Ожидание")).toBeInTheDocument();
+  expect(screen.getByText(/Следующая попытка:/)).toBeInTheDocument();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+});
 it("renders actual progress, timestamps and target link", () => {
   render(
     <MemoryRouter>
