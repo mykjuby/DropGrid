@@ -21,6 +21,7 @@ from dropgrid.db.models import (
     Submission,
     utcnow,
 )
+from dropgrid.services.workflow import safe_result
 
 router = APIRouter(prefix="/api/v1")
 STAGES = {
@@ -352,8 +353,10 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
         )
     submission_rows = (
         await session.execute(
-            select(Submission, Campaign.name)
-            .join(Campaign)
+            select(Submission, Campaign.name, Community.name, Community.domain)
+            .select_from(Submission)
+            .join(Campaign, Submission.campaign_id == Campaign.id)
+            .join(Community, Submission.community_id == Community.id)
             .where(
                 Submission.vk_send_started_at.is_not(None)
                 | Submission.vk_last_checked_at.is_not(None)
@@ -368,7 +371,7 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
             .order_by(Submission.updated_at.desc())
         )
     ).all()
-    for row, name in submission_rows:
+    for row, name, community_name, domain in submission_rows:
         for kind, start, running, finish in (
             ("sending", row.vk_send_started_at, row.status.value == "sending", row.submitted_at),
             (
@@ -393,9 +396,15 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 ActivityRead(
                     id=f"{kind}:{row.id}",
                     kind=kind,
-                    label=f"{LABELS[kind]} · {name}",
+                    label=(
+                        f"{'Отправка поста' if kind == 'sending' else LABELS[kind]}"
+                        f" · {name} · {community_name or domain}"
+                    ),
                     state=state,
                     stage=STAGES.get(row.status.value, "Завершено"),
+                    message=safe_result(row.error_code, row.error_message)[1]
+                    if kind == "sending" and row.status.value == "failed"
+                    else None,
                     started_at=start,
                     updated_at=row.updated_at,
                     elapsed_seconds=max(

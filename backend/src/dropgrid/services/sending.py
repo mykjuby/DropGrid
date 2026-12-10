@@ -896,6 +896,8 @@ class CampaignSender:
                 code = (
                     "photo_upload_retry"
                     if retry
+                    else "photo_upload_invalid_response"
+                    if isinstance(error, VKProtocolError) and error.method == "photo.upload"
                     else (
                         f"vk_error_{error.code}"
                         if error.code is not None

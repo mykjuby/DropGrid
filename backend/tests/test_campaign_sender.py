@@ -150,6 +150,7 @@ def mock(
     user_owned_upload=False,
     suggestions=(),
     delete_error=None,
+    upload_response=None,
 ):
     seen = []
     photo = {"owner_id": -GROUP, "id": 100}
@@ -218,6 +219,10 @@ def mock(
         seen.append(("multipart", {}))
         assert "multipart/form-data" in request.headers["content-type"]
         assert b"mock-secret-token" not in request.content
+        if isinstance(upload_response, str):
+            return httpx.Response(200, text=upload_response)
+        if upload_response is not None:
+            return httpx.Response(200, json=upload_response)
         return httpx.Response(200, json={"server": 9, "photo": "uploaded", "hash": "private-hash"})
 
     client = VKClient(
@@ -261,6 +266,22 @@ async def test_success_and_repeated_ticks_are_idempotent(sessions, tmp_path):
     async with sessions() as s:
         assert await s.scalar(select(func.count()).select_from(CommunityMediaUsage)) == 1
     assert (await get(sessions, cid, Campaign)).status == CampaignStatus.monitoring
+
+
+@pytest.mark.parametrize(
+    "response",
+    [{}, {"server": 9, "photo": "[]", "hash": "private-hash"}, "<html>private upstream</html>"],
+)
+async def test_invalid_upload_response_never_reaches_save_or_post(sessions, tmp_path, response):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(sessions, data[4], upload_response=response)
+    assert await sender.tick(data[3][0])
+    row = await get(sessions, data[3][0])
+    assert row.status == SubmissionStatus.failed
+    assert row.error_code == "photo_upload_invalid_response"
+    assert row.vk_send_receipt_post_id is None and row.vk_photo_upload_id is None
+    assert [method for method, _ in seen] == ["wall.get", "photos.getWallUploadServer", "multipart"]
 
 
 @pytest.mark.parametrize(

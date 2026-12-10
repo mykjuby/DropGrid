@@ -233,10 +233,17 @@ async def campaign_stats(session: AsyncSession, campaign_id: UUID) -> CampaignSt
 
 
 def safe_result(code: str | None, message: str | None) -> tuple[str | None, str | None]:
-    """Legacy free-form errors may contain credentials: expose only bounded numeric codes.
-
-    Human-readable raw errors are intentionally replaced with a fixed safe message.
-    """
+    """Expose known local categories; never return arbitrary stored error messages."""
+    messages = {
+        "photo_upload_invalid_response": "VK не подтвердил загрузку фото. Пост не отправлен.",
+        "photo_upload_retry": "Сбой загрузки фото в VK. Ожидается повторная попытка.",
+        "send_preflight_failed": "Не удалось подготовить отправку. Пост не отправлен.",
+        "wall_post_outcome_unknown": "Результат отправки неизвестен. Повторять пост нельзя.",
+    }
+    if code is not None and code in messages:
+        return code, messages[code]
+    if code and (match := re.fullmatch(r"vk_(error|rejected)_(\d{1,6})", code)):
+        return code, f"VK вернул ошибку {match[2]}."
     safe_code = (code if re.fullmatch(r"\d{1,6}", code) else "ERROR") if code else None
     return safe_code, "Submission failed; details withheld." if code or message else None
 

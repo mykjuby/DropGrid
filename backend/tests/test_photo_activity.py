@@ -216,6 +216,17 @@ async def test_activity_observes_sender_and_monitor_without_exposing_evidence(se
     async with sessions() as session:
         items = await list_activity(session)
         assert next(item for item in items if item.kind == "sending").state == "queued"
+    async with sessions() as session, session.begin():
+        row = await session.get(Submission, identity)
+        row.status = SubmissionStatus.failed
+        row.error_code = "photo_upload_invalid_response"
+    async with sessions() as session:
+        items = await list_activity(session)
+        sending = next(item for item in items if item.kind == "sending")
+        assert sending.state == "failed" and "test-wall" in sending.label
+        assert "Отправка поста" in sending.label
+        assert "Пост не отправлен" in sending.message
+        assert "untrusted secret" not in str(items)
 
 
 async def test_activity_keeps_old_active_job_when_recent_history_is_full(sessions):
