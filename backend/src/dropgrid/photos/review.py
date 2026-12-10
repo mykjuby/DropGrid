@@ -471,18 +471,29 @@ async def _confirm(
         if campaign.photo_review_mode == "AUTO":
             campaign.preparation_state = "ready"
         else:
-            current_sessions = (
-                await session.scalars(
-                    select(PhotoSelectionSession)
-                    .where(PhotoSelectionSession.campaign_id == campaign.id)
-                    .distinct(PhotoSelectionSession.submission_id)
-                    .order_by(
-                        PhotoSelectionSession.submission_id,
-                        PhotoSelectionSession.created_at.desc(),
-                        PhotoSelectionSession.id.desc(),
-                    )
-                )
-            ).all()
-            if all(decision.confirmed_at for decision in current_sessions):
-                campaign.preparation_state = "ready"
+            await refresh_review_readiness(session, campaign)
         await queue_training(session, planner.settings)
+
+
+async def refresh_review_readiness(session: AsyncSession, campaign: Campaign) -> None:
+    if campaign.photo_review_mode == "AUTO":
+        return
+    await session.flush()
+    current_sessions = (
+        await session.scalars(
+            select(PhotoSelectionSession)
+            .join(Submission, Submission.id == PhotoSelectionSession.submission_id)
+            .where(
+                PhotoSelectionSession.campaign_id == campaign.id,
+                Submission.status == SubmissionStatus.pending,
+            )
+            .distinct(PhotoSelectionSession.submission_id)
+            .order_by(
+                PhotoSelectionSession.submission_id,
+                PhotoSelectionSession.created_at.desc(),
+                PhotoSelectionSession.id.desc(),
+            )
+        )
+    ).all()
+    if current_sessions and all(decision.confirmed_at for decision in current_sessions):
+        campaign.preparation_state = "ready"

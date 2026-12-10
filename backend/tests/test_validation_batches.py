@@ -504,3 +504,37 @@ async def test_retry_timing_uses_current_run_not_original_job_creation(sessions,
         job = await db.scalar(select(CampaignPreparationJob))
         assert job.result["warmup_seconds"] < 60 and job.result["queue_wait_seconds"] >= 0
         assert (await report(db, cid, engine.planner.settings))["duration_seconds"] < 60
+
+
+@pytest.mark.integration
+async def test_exclude_community_skips_submission_without_rating_photo(client, sessions, tmp_path):
+    cid, sid, selection_id, reviewer, batch, planner, http = await batch_fixture(
+        client, sessions, tmp_path
+    )
+    try:
+        path = f"/api/v1/review-batches/{batch['id']}/items/0"
+        data = {
+            "selection_id": str(selection_id),
+            "reviewer_id": reviewer,
+            "action": "exclude",
+            "rank": 1,
+            "shown_ranks": [1],
+        }
+        result = await client.post(path + "/action", json=data)
+        assert result.status_code == 200, result.text
+        assert result.json()["skipped"] == 1
+        assert (await client.get(path)).json()["excluded"] is True
+        async with sessions() as db:
+            row = await db.get(Submission, sid)
+            assert row.status.value == "skipped"
+            assert row.error_code == "campaign_community_excluded"
+            assert not (await db.get(PhotoSelectionSession, selection_id)).confirmed_at
+            assert not (await db.get(PhotoSelectionCandidate, (selection_id, 1))).displayed
+            from dropgrid.services.sending import preflight
+
+            _, rows = await preflight(db, cid, None, None, planner.storage, planner.settings)
+            assert [(r.id, reason) for r, reason in rows] == [(sid, row.error_code)]
+        data["action"] = "confirm"
+        assert (await client.post(path + "/action", json=data)).status_code == 409
+    finally:
+        await http.aclose()

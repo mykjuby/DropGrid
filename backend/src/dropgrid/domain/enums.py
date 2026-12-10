@@ -31,6 +31,9 @@ class CampaignStatus(StrEnum):
     cancelled = "cancelled"
 
 
+CAMPAIGN_COMMUNITY_EXCLUDED = "campaign_community_excluded"
+
+
 class SubmissionStatus(StrEnum):
     pending = "pending"
     sending = "sending"

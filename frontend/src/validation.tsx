@@ -14,6 +14,7 @@ type Item = {
   selection_id: string;
   confirmed_at: string | null;
   state: string;
+  excluded?: boolean;
   automatic_rank: number;
   active_rank: number;
   community: string;
@@ -204,7 +205,7 @@ export function PhotoValidationPage() {
   );
   const act = useCallback(
     async (action: string, rank = active) => {
-      if (!batch || !item || busy) return;
+      if (!batch || !item || busy || item.excluded) return;
       const disliked =
         item.candidates.find((c) => c.rank === rank)?.rating === "dislike";
       if (action === "dislike" && disliked) return;
@@ -221,7 +222,7 @@ export function PhotoValidationPage() {
       }
       setBusy(true);
       operation.current = action;
-      if (action === "confirm" || action === "skip" || action === "dislike")
+      if (action !== "select")
         keyboardChoice.current = false;
       setError("");
       setNotice("");
@@ -578,6 +579,7 @@ export function PhotoValidationPage() {
                 <div>
                   <div className="validation-community">
                     <h2>{item.community}</h2>
+                  {item.excluded && <p>Не подходит для кампании</p>}
                     {item.community_url && (
                       <a
                         className="validation-community-link"
@@ -649,6 +651,7 @@ export function PhotoValidationPage() {
                       className="primary"
                       disabled={
                         busy ||
+                        item.excluded ||
                         !chosen?.image ||
                         chosen.rating === "dislike" ||
                         !batch.reviewer_id ||
@@ -671,14 +674,20 @@ export function PhotoValidationPage() {
                       Альтернативы
                     </button>
                     <button
-                      disabled={busy || item.state === "confirmed"}
+                      disabled={busy || item.excluded || item.state === "confirmed"}
                       onClick={() => void act("skip")}
                     >
                       Пропустить
                     </button>
                     <button
+                      disabled={busy || item.excluded || !batch.reviewer_id || batch.state !== "open"}
+                      onClick={() => void act("exclude")}
+                    >
+                      Не подходит для кампании
+                    </button>
+                    <button
                       aria-label="Не нравится"
-                      disabled={busy || chosen?.rating === "dislike"}
+                      disabled={busy || item.excluded || chosen?.rating === "dislike"}
                       onClick={() => void act("dislike")}
                     >
                       {busy && operation.current === "dislike"

@@ -18,6 +18,7 @@ from dropgrid.db.models import (
     PhotoSelectionSession,
     Submission,
 )
+from dropgrid.domain.enums import CAMPAIGN_COMMUNITY_EXCLUDED, SubmissionStatus
 from dropgrid.photos.learning import number
 from dropgrid.services.catalog import ConflictError, get_entity
 
@@ -127,7 +128,8 @@ async def create_batch(
     rows = [
         (s, submissions[s.submission_id])
         for s in selections
-        if submissions[s.submission_id].media_asset_id
+        if submissions[s.submission_id].status == SubmissionStatus.pending
+        and submissions[s.submission_id].media_asset_id
         and grouped[s.id]
         and (selection_ids is None or s.id in selection_ids)
     ]
@@ -406,6 +408,7 @@ async def item_detail(
         selection_id=selection.id,
         confirmed_at=selection.confirmed_at,
         state=item.state,
+        excluded=submission.error_code == CAMPAIGN_COMMUNITY_EXCLUDED,
         automatic_rank=item.automatic_rank,
         active_rank=selection.proposed_rank,
         community=community.name or community.domain,
