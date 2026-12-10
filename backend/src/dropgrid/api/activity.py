@@ -21,7 +21,7 @@ from dropgrid.db.models import (
     Submission,
     utcnow,
 )
-from dropgrid.services.workflow import safe_result
+from dropgrid.services.workflow import SEND_REVIEW_CODES, safe_result
 
 router = APIRouter(prefix="/api/v1")
 STAGES = {
@@ -298,6 +298,20 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 key = f"{account_name or 'Account'} · отправлено"
                 campaign_counters[key] = campaign_counters.get(key, 0) + 1
         monitoring = campaign.status.value == "monitoring"
+        needs_review = sum(
+            row.status.value == "sending" and row.error_code in SEND_REVIEW_CODES
+            for row, _ in allocated
+        )
+        if needs_review:
+            campaign_counters["Нужна проверка"] = needs_review
+            campaign_counters["sending"] = max(
+                0, campaign_counters.get("sending", 0) - needs_review
+            )
+        review_only = bool(needs_review) and not any(
+            row.status.value == "pending"
+            or (row.status.value == "sending" and row.error_code not in SEND_REVIEW_CODES)
+            for row, _ in allocated
+        )
         checking = any(
             row.vk_monitor_lease_until and row.vk_monitor_lease_until > utcnow()
             for row, _ in allocated
@@ -319,6 +333,8 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 label=campaign.name,
                 state=monitoring_state
                 if monitoring
+                else "warning"
+                if review_only
                 else "running"
                 if campaign.status.value == "running"
                 else "success",
@@ -330,6 +346,8 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                     else "Мониторинг завершён"
                 )
                 if monitoring
+                else "Нужна проверка отправленных постов"
+                if review_only
                 else "Отправка"
                 if campaign.status.value == "running"
                 else "Проверка фото"
@@ -340,6 +358,11 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                     "повторная отправка не требуется."
                 )
                 if monitoring and monitoring_state == "waiting"
+                else (
+                    f"Нужна проверка {needs_review} отправок. "
+                    "Автоматическая проверка завершена; повторной отправки не будет."
+                )
+                if needs_review
                 else None,
                 counters=campaign_counters,
                 current=sum(1 for row, _ in allocated if row.submitted_at),
@@ -384,6 +407,13 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
         ):
             if start is None:
                 continue
+            manual_review = (
+                kind == "sending"
+                and row.status.value == "sending"
+                and (row.error_code in SEND_REVIEW_CODES)
+            )
+            if manual_review:
+                running = False
             upload_wait = (
                 kind == "sending"
                 and row.status.value == "pending"
@@ -392,7 +422,9 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 and row.vk_send_next_at > utcnow()
             )
             state = (
-                "running"
+                "warning"
+                if manual_review
+                else "running"
                 if running
                 else "waiting"
                 if upload_wait
@@ -411,11 +443,14 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                         f" · {name} · {community_name or domain}"
                     ),
                     state=state,
-                    stage="Ожидаем повторной загрузки фото"
+                    stage="Нужна проверка отправленного поста"
+                    if manual_review
+                    else "Ожидаем повторной загрузки фото"
                     if upload_wait
                     else STAGES.get(row.status.value, "Завершено"),
                     message=safe_result(row.error_code, row.error_message)[1]
-                    if kind == "sending" and (row.status.value == "failed" or upload_wait)
+                    if kind == "sending"
+                    and (row.status.value == "failed" or upload_wait or manual_review)
                     else None,
                     next_attempt_at=row.vk_send_next_at if upload_wait else None,
                     started_at=start,

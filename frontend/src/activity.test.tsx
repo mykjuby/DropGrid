@@ -152,3 +152,10 @@ it("shows moderation waiting without an active spinner, progress or zero-second 
   expect(screen.queryByText(/0 сек\./)).not.toBeInTheDocument();
   expect(document.querySelector(".activity-spinner")).not.toBeInTheDocument();
 });
+
+it("shows exhausted send verification without an active spinner", () => {
+  render(<MemoryRouter><ActivityCard row={{...row, kind: "sending", state: "warning", stage: "Нужна проверка отправленного поста", message: "VK вернул ID поста. Повторно отправлять пост нельзя."}} /></MemoryRouter>);
+  expect(screen.getByText(/Нужна проверка отправленного поста/)).toBeInTheDocument();
+  expect(screen.getByText(/Повторно отправлять пост нельзя/)).toBeInTheDocument();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+});

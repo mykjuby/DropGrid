@@ -207,6 +207,9 @@ async def dashboard(session: AsyncSession) -> DashboardRead:
     )
 
 
+SEND_REVIEW_CODES = frozenset({"suggestion_readback_exhausted", "wall_post_outcome_unknown"})
+
+
 async def campaign_stats(session: AsyncSession, campaign_id: UUID) -> CampaignStats:
     await get_entity(session, Campaign, campaign_id)
     statuses = dict.fromkeys(SubmissionStatus, 0)
@@ -229,6 +232,16 @@ async def campaign_stats(session: AsyncSession, campaign_id: UUID) -> CampaignSt
         statuses=statuses,
         media_assigned=assigned,
         media_unique=unique,
+        send_verification_required=await session.scalar(
+            select(func.count())
+            .select_from(Submission)
+            .where(
+                Submission.campaign_id == campaign_id,
+                Submission.status == SubmissionStatus.sending,
+                Submission.error_code.in_(SEND_REVIEW_CODES),
+            )
+        )
+        or 0,
     )
 
 
@@ -241,6 +254,11 @@ def safe_result(code: str | None, message: str | None) -> tuple[str | None, str 
         "suggestion_access_denied": "VK не разрешил предложку этому аккаунту. Пост не отправлен.",
         "community_join_failed": "VK не подтвердил подписку на группу. Пост не отправлен.",
         "wall_post_outcome_unknown": "Результат отправки неизвестен. Повторять пост нельзя.",
+        "suggestion_readback_exhausted": (
+            "VK вернул ID поста, но проверить содержимое не удалось. "
+            "Автоматическая проверка завершена; нужна ручная проверка. "
+            "Повторно отправлять пост нельзя."
+        ),
     }
     if code is not None and code in messages:
         return code, messages[code]

@@ -317,3 +317,60 @@ async def test_campaign_monitoring_waits_without_spinning_or_mutating_receipt(
         assert receipt.status.value == status and receipt.vk_next_check_at == next_check
         assert receipt.vk_suggested_post_id == 6
         assert (await session.get(Campaign, cid)).status.value == "monitoring"
+
+
+@pytest.mark.parametrize("code", ["suggestion_readback_exhausted", "wall_post_outcome_unknown"])
+async def test_exhausted_send_verification_is_manual_warning_not_infinite_activity(sessions, code):
+    from dropgrid.db.models import Campaign, Grid, Submission
+    from dropgrid.domain.enums import CampaignStatus, SubmissionStatus
+
+    async with sessions() as session, session.begin():
+        grid = Grid(name="Review grid")
+        community = Community(domain="review-wall")
+        session.add_all([grid, community])
+        await session.flush()
+        campaign = Campaign(
+            name="Review campaign",
+            grid_id=grid.id,
+            track_url="https://vk.com/audio1_2",
+            status=CampaignStatus.running,
+        )
+        session.add(campaign)
+        await session.flush()
+        row = Submission(
+            campaign_id=campaign.id,
+            community_id=community.id,
+            status=SubmissionStatus.sending,
+            error_code=code,
+            error_message="untrusted response secret",
+            vk_send_phase="readback_pending",
+            vk_send_started_at=utcnow() - timedelta(hours=5),
+            vk_send_receipt_post_id=42 if code == "suggestion_readback_exhausted" else None,
+            vk_send_readback_attempts=6,
+        )
+        session.add(row)
+        await session.flush()
+        identity, campaign_id = row.id, campaign.id
+    async with sessions() as session:
+        activities = await list_activity(session)
+        activity = next(a for a in activities if a.id == f"sending:{identity}")
+        assert activity.state == "warning" and "Нужна проверка" in activity.stage
+        assert activity.next_attempt_at is None and "secret" not in activity.message
+        campaign = next(a for a in activities if a.id == f"campaign:{campaign_id}")
+        assert campaign.state == "warning" and campaign.counters["Нужна проверка"] == 1
+        assert campaign.counters["sending"] == 0
+        from dropgrid.services.workflow import campaign_stats
+
+        stats = await campaign_stats(session, campaign_id)
+        assert stats.send_verification_required == 1
+        assert stats.statuses[SubmissionStatus.sending] == 1
+        before = activity.elapsed_seconds
+    async with sessions() as session:
+        activity = next(a for a in await list_activity(session) if a.id == f"sending:{identity}")
+        assert activity.elapsed_seconds == before
+        row = await session.get(Submission, identity)
+        assert row.status == SubmissionStatus.sending and row.vk_send_readback_attempts == 6
+        assert row.error_code == code
+        assert row.vk_send_receipt_post_id == (
+            42 if code == "suggestion_readback_exhausted" else None
+        )

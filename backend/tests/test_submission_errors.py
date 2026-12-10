@@ -12,6 +12,7 @@ from dropgrid.services.workflow import safe_result
         "suggestion_access_denied",
         "community_join_failed",
         "wall_post_outcome_unknown",
+        "suggestion_readback_exhausted",
         "vk_error_15",
         "vk_rejected_214",
         "15",

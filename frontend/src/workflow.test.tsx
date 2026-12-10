@@ -167,6 +167,7 @@ it("renders submission status, empty assignments and safe result links", () => {
     <SubmissionTable
       items={[
         item,
+        { ...item, id: "needs-review", status: "sending", error_code: "suggestion_readback_exhausted", error_message: "VK вернул ID поста; нужна ручная проверка." },
         {
           ...item,
           id: "s2",
@@ -177,6 +178,8 @@ it("renders submission status, empty assignments and safe result links", () => {
     />,
   );
   expect(screen.getByText("PENDING")).toBeInTheDocument();
+  expect(screen.getByText("Нужна проверка")).toBeInTheDocument();
+  expect(screen.queryByText("SENDING")).not.toBeInTheDocument();
   expect(screen.getByText("Опубликовано")).toBeInTheDocument();
   expect(screen.getByRole("link")).toHaveAttribute(
     "href",

@@ -111,6 +111,7 @@ export type Stats = {
   statuses: Record<SubmissionStatus, number>;
   media_assigned?: number;
   media_unique?: number;
+  send_verification_required?: number;
 };
 export type Submission = {
   id: string;

@@ -173,3 +173,16 @@ account rate limiter. No login, account switching or scope changes are performed
 A join error or timeout is not retried automatically. Existing receipt recovery,
 unknown wall-post outcomes and rejected historical submissions are untouched;
 this is a pre-upload step, never a wall-post retry on error 214.
+
+## Exhausted receipt verification in the UI
+
+A receipt is not a verified suggestion: VK may return a different audio identity,
+missing media or a deleted post. Strict author/media checks remain in force.
+After six failed readbacks, `suggestion_readback_exhausted` retains the receipt
+and durable sending phase for investigation; the sender never replays `wall.post`.
+Activity and submission rows show a manual-review warning instead of an active
+send spinner. Campaign stats expose `send_verification_required` separately from
+active sending in the UI, while preserving the original status totals and DB rows.
+If only manual-review sends remain, the campaign activity is a warning as well.
+`wall_post_outcome_unknown` is similarly shown as manual review and must not resend.
+Matching audio artist/title/duration alone does not establish interchangeable IDs.

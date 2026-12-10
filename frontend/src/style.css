@@ -262,6 +262,7 @@ tbody tr:hover {
   background: #f8e8e5;
 }
 .badge.not_found,
+.badge.review_required,
 .badge.skipped,
 .badge.disabled,
 .badge.cancelled {

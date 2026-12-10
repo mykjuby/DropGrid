@@ -77,6 +77,7 @@ export function publicationLabel(status: string) {
     submitted: "На модерации",
     published: "Опубликовано",
     not_found: "Не найдено",
+    review_required: "Нужна проверка",
   };
   return labels[status] ?? status.replace("_", " ").toUpperCase();
 }

@@ -547,7 +547,14 @@ export function SubmissionTable({
                 )}
               </td>
               <td>
-                <Badge status={s.status} />
+                <Badge
+                  status={
+                    s.status === "sending" &&
+                    ["suggestion_readback_exhausted", "wall_post_outcome_unknown"].includes(s.error_code ?? "")
+                      ? "review_required"
+                      : s.status
+                  }
+                />
               </td>
               <td>{s.attempt_count}</td>
               <td>
@@ -853,9 +860,19 @@ export function CampaignDetailPage() {
                     {submissionStatuses.map((s) => (
                       <div key={s}>
                         <span>{publicationLabel(s)}</span>
-                        <strong>{stats.data?.statuses[s]}</strong>
+                        <strong>
+                          {s === "sending"
+                            ? Math.max(0, (stats.data?.statuses[s] ?? 0) - (stats.data?.send_verification_required ?? 0))
+                            : stats.data?.statuses[s]}
+                        </strong>
                       </div>
                     ))}
+                    {!!stats.data.send_verification_required && (
+                      <div>
+                        <span>Нужна проверка</span>
+                        <strong>{stats.data.send_verification_required}</strong>
+                      </div>
+                    )}
                   </div>
                 )}
               </State>
