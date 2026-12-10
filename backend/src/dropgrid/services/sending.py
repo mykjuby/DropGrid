@@ -26,7 +26,12 @@ from dropgrid.db.models import (
     Submission,
     utcnow,
 )
-from dropgrid.domain.enums import AccountStatus, CampaignStatus, SubmissionStatus
+from dropgrid.domain.enums import (
+    CAMPAIGN_COMMUNITY_EXCLUDED,
+    AccountStatus,
+    CampaignStatus,
+    SubmissionStatus,
+)
 from dropgrid.domain.personas import PERSONA_KINDS, PERSONA_PROVIDER
 from dropgrid.integrations.vk.client import VKClient
 from dropgrid.integrations.vk.credentials import TokenProvider
@@ -170,6 +175,9 @@ async def preflight(
     missing = invalid = assigned = unavailable = incompatible = eligible = 0
     checked: dict[UUID, bool] = {}
     for row, community, asset in rows:
+        if row.status == SubmissionStatus.skipped and row.error_code == CAMPAIGN_COMMUNITY_EXCLUDED:
+            selected.append((row, CAMPAIGN_COMMUNITY_EXCLUDED))
+            continue
         reason = None
         if (
             not community.is_active
@@ -383,7 +391,9 @@ async def start_campaign(
         row.send_order = send_order.get(row.id)
         if reason:
             row.status = SubmissionStatus.skipped
-            row.error_code, row.error_message = reason, "Submission excluded from sending scope"
+            if reason != CAMPAIGN_COMMUNITY_EXCLUDED:
+                row.error_code = reason
+                row.error_message = "Submission excluded from sending scope"
         else:
             row.vk_send_guid = row.id
             row.vk_send_phase = "queued"

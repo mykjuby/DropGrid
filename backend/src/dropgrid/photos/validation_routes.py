@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from dropgrid.api.access import check_reviewer, proxy_reviewer
 from dropgrid.api.dependencies import Session
@@ -16,9 +16,11 @@ from dropgrid.db.models import (
     PhotoReviewBatch,
     PhotoReviewBatchItem,
     PhotoReviewer,
+    Submission,
     utcnow,
 )
-from dropgrid.photos.review import choose, confirm, latest_selection
+from dropgrid.domain.enums import CAMPAIGN_COMMUNITY_EXCLUDED, SubmissionStatus
+from dropgrid.photos.review import choose, confirm, latest_selection, refresh_review_readiness
 from dropgrid.photos.validation import (
     advance,
     batch_summary,
@@ -138,7 +140,7 @@ async def cursor(
 class ActionInput(Input):
     selection_id: UUID
     reviewer_id: UUID
-    action: Literal["confirm", "skip", "attention", "dislike", "select"]
+    action: Literal["confirm", "skip", "attention", "dislike", "select", "exclude"]
     rank: int = Field(ge=1, le=24)
     shown_ranks: list[int] = Field(min_length=1, max_length=24)
     expected_confirmed_at: datetime | None = None
@@ -176,7 +178,33 @@ async def action(
         if data.rank not in data.shown_ranks:
             raise ConflictError("Chosen candidate must be displayed")
         sid = item.submission_id
-        if data.action in {"skip", "attention"}:
+        if data.action == "exclude":
+            submission = await session.get(Submission, sid, with_for_update=True)
+            if (
+                not submission
+                or submission.status != SubmissionStatus.pending
+                or campaign.preparation_state == "preparing"
+            ):
+                raise ConflictError("Community is no longer available for exclusion")
+            submission.status = SubmissionStatus.skipped
+            submission.error_code = CAMPAIGN_COMMUNITY_EXCLUDED
+            submission.error_message = "Не подходит для кампании"
+            item.state = "skipped"
+            item.reviewer_id, item.reviewed_at = data.reviewer_id, utcnow()
+            await session.execute(
+                update(PhotoReviewBatchItem)
+                .where(
+                    PhotoReviewBatchItem.submission_id == sid,
+                    PhotoReviewBatchItem.batch_id != batch_id,
+                    PhotoReviewBatchItem.batch_id.in_(
+                        select(PhotoReviewBatch.id).where(PhotoReviewBatch.state == "open")
+                    ),
+                )
+                .values(state="skipped")
+            )
+            await advance(session, batch, position)
+            await refresh_review_readiness(session, campaign)
+        elif data.action in {"skip", "attention"}:
             if selection.confirmed_at:
                 raise ConflictError("A confirmed choice cannot be silently skipped")
             item.state = "needs_attention" if data.action == "attention" else "skipped"
