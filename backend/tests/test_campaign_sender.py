@@ -26,6 +26,7 @@ from dropgrid.db.models import (
     utcnow,
 )
 from dropgrid.domain.enums import (
+    CAMPAIGN_COMMUNITY_EXCLUDED,
     AccountStatus,
     CampaignStatus,
     CategoryGender,
@@ -39,6 +40,7 @@ from dropgrid.services.catalog import ConflictError
 from dropgrid.services.sending import (
     CampaignSender,
     cancel_campaign,
+    preflight,
     refresh_campaigns,
     start_campaign,
 )
@@ -566,6 +568,46 @@ async def test_start_api_preflight_cancel_never_call_vk(client, sessions, tmp_pa
         await client.post(f"/api/v1/campaigns/{cid}/start", json={"account_id": str(aid)})
     ).status_code == 409
     assert (await client.post(f"/api/v1/campaigns/{cid}/cancel")).json()["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    "reason,phase,receipt,ready",
+    [
+        (CAMPAIGN_COMMUNITY_EXCLUDED, None, None, True),
+        ("media_missing", None, None, False),
+        (CAMPAIGN_COMMUNITY_EXCLUDED, "wall_post_started", None, False),
+        (CAMPAIGN_COMMUNITY_EXCLUDED, None, 42, False),
+    ],
+)
+async def test_preflight_manual_exclusions_preserve_send_guards(
+    sessions, tmp_path, reason, phase, receipt, ready
+):
+    data = await seed(sessions, tmp_path, count=2)
+    cid, aid, _, ids, storage = data
+    async with sessions() as session, session.begin():
+        excluded = await session.get(Submission, ids[0])
+        excluded.status = SubmissionStatus.skipped
+        excluded.error_code = reason
+        excluded.error_message = "Reviewer excluded this community"
+        excluded.vk_send_phase = phase
+        excluded.vk_send_receipt_post_id = receipt
+    async with sessions() as session:
+        report, _ = await preflight(session, cid, aid, None, storage, Settings(_env_file=None))
+        assert report["ready"] is ready
+        if reason == CAMPAIGN_COMMUNITY_EXCLUDED:
+            assert report["intended"] == 1
+            assert ids[0] not in report["_assignments"]
+    if not ready:
+        with pytest.raises(ConflictError):
+            await start(sessions, data)
+        return
+    await start(sessions, data)
+    excluded = await get(sessions, ids[0])
+    assert excluded.status == SubmissionStatus.skipped
+    assert excluded.error_code == CAMPAIGN_COMMUNITY_EXCLUDED
+    assert excluded.error_message == "Reviewer excluded this community"
+    assert excluded.vk_send_phase is None
+    assert (await get(sessions, ids[1])).vk_send_phase == "queued"
 
 
 @pytest.mark.parametrize(
