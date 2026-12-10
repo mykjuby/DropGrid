@@ -51,7 +51,13 @@ _READ_METHODS = frozenset(
     }
 )
 _WRITE_METHODS = frozenset(
-    {"wall.post", "wall.delete", "photos.getWallUploadServer", "photos.saveWallPhoto"}
+    {
+        "wall.post",
+        "wall.delete",
+        "photos.getWallUploadServer",
+        "photos.saveWallPhoto",
+        "groups.join",
+    }
 )
 logger = logging.getLogger(__name__)
 
@@ -145,6 +151,13 @@ class VKClient:
 
             assert_write_allowed(method)
             self.require_write(method)
+            if method == "groups.join":
+                group_id = (params or {}).get("group_id")
+                if type(group_id) is not int or group_id <= 0:
+                    raise VKInputError(method, "Invalid community identity")
+                allowlist = self.settings.vk_test_allowed_community_ids
+                if allowlist and group_id not in allowlist:
+                    raise VKWriteDisabledError(method, "Target is outside configured sending scope")
         token = (
             access_token.get_secret_value() if isinstance(access_token, SecretStr) else access_token
         )
@@ -487,6 +500,33 @@ class VKClient:
         ):
             raise VKCommunityUnavailableError("groups.getById", "Community unavailable or private")
         return group
+
+    async def suggestion_access(
+        self, community_id: int, *, access_token: str | SecretStr, account_id: UUID
+    ) -> VKCommunity:
+        if type(community_id) is not int or community_id <= 0:
+            raise VKInputError("groups.getById", "Invalid community identity")
+        groups = await self._groups(
+            {"group_id": community_id, "fields": "can_suggest,is_member"},
+            access_token=access_token,
+            account_id=account_id,
+        )
+        if len(groups) != 1 or groups[0].id != community_id:
+            raise VKProtocolError("groups.getById", "Unexpected community identity")
+        return groups[0]
+
+    async def join_community(
+        self, community_id: int, *, access_token: str | SecretStr, account_id: UUID
+    ) -> None:
+        """Single attempt, using the same write gate and target scope as sending."""
+        data = await self.call(
+            "groups.join",
+            access_token=access_token,
+            account_id=account_id,
+            params={"group_id": community_id},
+        )
+        if type(data["response"]) is not int or data["response"] != 1:
+            raise VKProtocolError("groups.join", "Subscription was not confirmed")
 
     async def get_wall_posts(
         self,

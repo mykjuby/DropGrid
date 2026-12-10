@@ -200,7 +200,14 @@ async def test_bad_responses_are_bounded_and_sanitized(response):
 
 
 @pytest.mark.parametrize(
-    "method", ["wall.post", "photos.getWallUploadServer", "photos.saveWallPhoto", "wall.delete"]
+    "method",
+    [
+        "wall.post",
+        "photos.getWallUploadServer",
+        "photos.saveWallPhoto",
+        "wall.delete",
+        "groups.join",
+    ],
 )
 async def test_generic_write_guard_before_http(method):
     def forbidden(request):
@@ -332,3 +339,34 @@ async def test_wall_post_zero_identifier_is_retained_without_claiming_publicatio
             {"owner_id": -123}, access_token=TOKEN, account_id=ACCOUNT
         )
     assert receipt.post_id == 0
+
+
+@pytest.mark.parametrize("enabled,allowed", [(False, [123]), (True, [124])])
+async def test_join_requires_write_gate_and_exact_target(enabled, allowed):
+    def forbidden(request):
+        pytest.fail("Out-of-scope subscription")
+
+    async with VKClient(
+        settings(vk_write_enabled=enabled, vk_test_allowed_community_ids=frozenset(allowed)),
+        transport=httpx.MockTransport(forbidden),
+        limiter=NoWaitLimiter(),
+    ) as client:
+        with pytest.raises(VKWriteDisabledError):
+            await client.join_community(123, access_token=TOKEN, account_id=ACCOUNT)
+
+
+async def test_join_is_single_attempt_on_transport_failure():
+    calls = []
+
+    def handle(request):
+        calls.append(parse_qs(request.content.decode()))
+        raise httpx.ReadTimeout("private", request=request)
+
+    async with VKClient(
+        settings(vk_write_enabled=True, vk_test_allowed_community_ids=frozenset({123})),
+        transport=httpx.MockTransport(handle),
+        limiter=NoWaitLimiter(),
+    ) as client:
+        with pytest.raises(VKTransportError):
+            await client.join_community(123, access_token=TOKEN, account_id=ACCOUNT)
+    assert len(calls) == 1 and calls[0]["group_id"] == ["123"]

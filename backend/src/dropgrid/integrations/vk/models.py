@@ -54,6 +54,7 @@ class VKCommunity(ResponseModel):
     is_closed: int = 0
     deactivated: str | None = None
     is_member: int | None = None
+    can_suggest: int | None = Field(default=None, ge=0, le=1)
     is_admin: int | None = None
     type: str = "group"
     description: str = ""

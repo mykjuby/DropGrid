@@ -153,6 +153,9 @@ def mock(
     suggestions=(),
     delete_error=None,
     upload_response=None,
+    access=None,
+    after_join=None,
+    join_error=None,
 ):
     seen = []
     photo = {"owner_id": -GROUP, "id": 100}
@@ -168,9 +171,10 @@ def mock(
         ],
     }
     reads = 0
+    joined = False
 
     async def handle(request):
-        nonlocal reads
+        nonlocal reads, joined
         method = request.url.path.rsplit("/", 1)[-1]
         params = parse_qs(request.content.decode())
         seen.append((method, params))
@@ -178,7 +182,24 @@ def mock(
             await hook(method, params)
         if method == error:
             raise httpx.ReadTimeout("secret upstream URL", request=request)
-        if method == "wall.get":
+        if method == "groups.getById":
+            info = after_join if joined else access
+            result = {
+                "groups": [
+                    {
+                        "id": int(params["group_id"][0]),
+                        "is_member": 0,
+                        "can_suggest": 1,
+                        **(info or {}),
+                    }
+                ]
+            }
+        elif method == "groups.join":
+            if join_error:
+                return httpx.Response(200, json={"error": {"error_code": join_error}})
+            joined = True
+            result = 1
+        elif method == "wall.get":
             assert params["filter"] == ["suggests"]
             owner = int(params["owner_id"][0])
             items = [p for p in suggestions if p["owner_id"] == owner]
@@ -251,6 +272,7 @@ async def test_success_and_repeated_ticks_are_idempotent(sessions, tmp_path):
     for _ in range(3):
         assert not await sender.tick(ids[0])
     assert [m for m, _ in seen] == [
+        "groups.getById",
         "wall.get",
         "photos.getWallUploadServer",
         "multipart",
@@ -285,7 +307,12 @@ async def test_invalid_upload_response_never_reaches_save_or_post(sessions, tmp_
     assert row.error_code == "photo_upload_retry"
     assert utcnow() + timedelta(minutes=14) < row.vk_send_next_at
     assert row.vk_send_receipt_post_id is None and row.vk_photo_upload_id is None
-    assert [method for method, _ in seen] == ["wall.get", "photos.getWallUploadServer", "multipart"]
+    assert [method for method, _ in seen] == [
+        "groups.getById",
+        "wall.get",
+        "photos.getWallUploadServer",
+        "multipart",
+    ]
 
 
 async def test_upload_retry_refreshes_server_and_posts_only_once(sessions, tmp_path):
@@ -908,7 +935,12 @@ async def test_stale_own_suggestions_are_deleted_before_a_new_one(sessions, tmp_
         ],
     )
     assert await sender.tick(data[3][0])
-    assert [m for m, _ in seen][:3] == ["wall.get", "wall.delete", "photos.getWallUploadServer"]
+    assert [m for m, _ in seen][:4] == [
+        "groups.getById",
+        "wall.get",
+        "wall.delete",
+        "photos.getWallUploadServer",
+    ]
     deletes = [params for method, params in seen if method == "wall.delete"]
     assert deletes == [
         {
@@ -952,3 +984,104 @@ async def test_cleanup_respects_the_configured_age(sessions, tmp_path, monkeypat
     monkeypatch.setattr(sender.client.settings, "vk_stale_suggestion_days", 7)
     assert await sender.tick(data[3][0])
     assert "wall.delete" not in [m for m, _ in seen]
+
+
+async def test_join_before_upload_only_when_needed(sessions, tmp_path):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(
+        sessions,
+        data[-1],
+        allowlist=frozenset({GROUP}),
+        access={"can_suggest": 0},
+        after_join={"can_suggest": 1, "is_member": 1},
+    )
+    assert await sender.tick(data[3][0])
+    assert [m for m, _ in seen][:4] == [
+        "groups.getById",
+        "groups.join",
+        "groups.getById",
+        "wall.get",
+    ]
+    assert [m for m, _ in seen].count("groups.join") == 1
+    assert [m for m, _ in seen].count("wall.post") == 1
+    assert (await get(sessions, data[3][0])).status == SubmissionStatus.submitted
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        {"can_suggest": 1, "is_member": 0},
+        {"can_suggest": 1, "is_member": 1},
+        {"can_suggest": None, "is_member": None},
+    ],
+)
+async def test_no_unnecessary_join(sessions, tmp_path, access):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(sessions, data[-1], access=access)
+    await sender.tick(data[3][0])
+    assert "groups.join" not in [m for m, _ in seen]
+    assert (await get(sessions, data[3][0])).status == SubmissionStatus.submitted
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        {"can_suggest": 0, "is_member": 1},
+        {"can_suggest": 0, "is_member": None},
+        {"can_suggest": 0, "is_closed": 1},
+        {"can_suggest": 0, "deactivated": "banned"},
+    ],
+)
+async def test_denied_access_blocks_before_upload(sessions, tmp_path, access):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(sessions, data[-1], access=access)
+    await sender.tick(data[3][0])
+    assert [m for m, _ in seen] == ["groups.getById"]
+    assert (await get(sessions, data[3][0])).status == SubmissionStatus.failed
+    assert (await get(sessions, data[3][0])).error_code == "suggestion_access_denied"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        {"can_suggest": 0, "is_member": 1},
+        {"can_suggest": 1, "is_member": 0},
+        {"can_suggest": None, "is_member": 1},
+    ],
+)
+async def test_join_must_grant_access_before_upload(sessions, tmp_path, after):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(
+        sessions,
+        data[-1],
+        allowlist=frozenset({GROUP}),
+        access={"can_suggest": 0},
+        after_join=after,
+    )
+    await sender.tick(data[3][0])
+    assert [m for m, _ in seen] == ["groups.getById", "groups.join", "groups.getById"]
+    assert (await get(sessions, data[3][0])).status == SubmissionStatus.failed
+
+
+@pytest.mark.parametrize("failure", ["timeout", 5, 6, 9, 14, 15])
+async def test_join_failure_never_retried_or_uploaded(sessions, tmp_path, failure):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    sender, seen, _ = mock(
+        sessions,
+        data[-1],
+        allowlist=frozenset({GROUP}),
+        access={"can_suggest": 0},
+        error="groups.join" if failure == "timeout" else None,
+        join_error=failure if isinstance(failure, int) else None,
+    )
+    await sender.tick(data[3][0])
+    assert not await sender.tick(data[3][0])
+    assert [m for m, _ in seen] == ["groups.getById", "groups.join"]
+    assert (await get(sessions, data[3][0])).status == SubmissionStatus.failed
+    expected = "suggestion_access_denied" if failure == 15 else "community_join_failed"
+    assert (await get(sessions, data[3][0])).error_code == expected

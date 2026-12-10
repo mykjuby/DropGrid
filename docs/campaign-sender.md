@@ -157,3 +157,19 @@ limit. Writes=false and allowlist empty were restored after each isolated runtim
 override; the API and environment stayed disabled throughout. The real
 521-community/514-available grid was not started or sent. Investigate the live
 pre-wall failure before enabling any production campaign.
+
+## Subscribe when suggestion access requires membership
+
+Before uploading a new Campaign suggestion, the sender reads `groups.getById`
+with `can_suggest,is_member`. For an active public community only, when
+`can_suggest=0` and `is_member=0`, it calls the official `groups.join` once using
+that Submission's assigned DB-token account, then reads access again. Upload and
+posting continue only when VK confirms membership and `can_suggest=1`.
+Already accessible communities are not joined. Closed/inactive communities,
+existing members without access, and unconfirmed access after joining stop before
+upload. Missing permission fields never trigger a speculative subscription.
+The subscription uses the sender's existing write switch, target allowlist and
+account rate limiter. No login, account switching or scope changes are performed.
+A join error or timeout is not retried automatically. Existing receipt recovery,
+unknown wall-post outcomes and rejected historical submissions are untouched;
+this is a pre-upload step, never a wall-post retry on error 214.

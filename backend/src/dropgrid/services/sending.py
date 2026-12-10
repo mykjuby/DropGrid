@@ -39,6 +39,7 @@ from dropgrid.integrations.vk.errors import (
     VKAPIError,
     VKError,
     VKInputError,
+    VKPermissionError,
     VKProtocolError,
     VKRateLimitError,
     VKTransportError,
@@ -750,6 +751,34 @@ class CampaignSender:
                 continue
             await record_withdrawn(self.sessions, community.id, account.id, post.id)
 
+    async def _ensure_suggestion_access(
+        self, community: Community, account: Account, token: SecretStr
+    ) -> None:
+        assert community.vk_group_id is not None
+        group_id = community.vk_group_id
+        access = await self.client.suggestion_access(
+            group_id, access_token=token, account_id=account.id
+        )
+        if access.deactivated or access.is_closed:
+            raise VKPermissionError("groups.getById", "Community is not public and active")
+        if access.can_suggest == 0 and access.is_member == 0:
+            self._write_gate(group_id)
+            await self.client.join_community(group_id, access_token=token, account_id=account.id)
+            access = await self.client.suggestion_access(
+                group_id, access_token=token, account_id=account.id
+            )
+            if (
+                access.deactivated
+                or access.is_closed
+                or access.is_member != 1
+                or access.can_suggest != 1
+            ):
+                raise VKPermissionError(
+                    "groups.join", "Suggestion access unavailable after joining"
+                )
+        elif access.can_suggest == 0:
+            raise VKPermissionError("groups.getById", "Suggestion access unavailable")
+
     async def _process(self, claim: Submission) -> None:
         async with self.sessions() as session:
             campaign = await get_entity(session, Campaign, claim.campaign_id)
@@ -810,6 +839,7 @@ class CampaignSender:
             )
             token = await self.tokens.get_token(account.id)
             assert community.vk_group_id is not None
+            await self._ensure_suggestion_access(community, account, token)
             await self._withdraw_stale(community, account, token)
             photo = await self.uploader.upload(
                 data,
@@ -896,8 +926,13 @@ class CampaignSender:
                     and error.method == "photo.upload"
                 )
                 retry = (
-                    isinstance(error, (VKTransportError, VKRateLimitError)) or delayed_upload_retry
-                ) and claim.attempt_count < MAX_UPLOAD_ATTEMPTS
+                    (
+                        isinstance(error, (VKTransportError, VKRateLimitError))
+                        or delayed_upload_retry
+                    )
+                    and error.method != "groups.join"
+                    and claim.attempt_count < MAX_UPLOAD_ATTEMPTS
+                )
                 retry_seconds = (
                     UPLOAD_RETRY_BASE_SECONDS * 2 ** (claim.attempt_count - 1)
                     if delayed_upload_retry
@@ -914,6 +949,13 @@ class CampaignSender:
                         else "send_preflight_failed"
                     )
                 )
+                if isinstance(error, VKPermissionError) and error.method in {
+                    "groups.getById",
+                    "groups.join",
+                }:
+                    code = "suggestion_access_denied"
+                elif error.method == "groups.join":
+                    code = "community_join_failed"
                 await self._save(
                     claim,
                     status=SubmissionStatus.pending if retry else SubmissionStatus.failed,

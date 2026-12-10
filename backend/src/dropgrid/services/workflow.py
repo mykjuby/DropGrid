@@ -238,6 +238,8 @@ def safe_result(code: str | None, message: str | None) -> tuple[str | None, str 
         "photo_upload_invalid_response": "VK не подтвердил загрузку фото. Пост не отправлен.",
         "photo_upload_retry": "Сбой загрузки фото в VK. Ожидается повторная попытка.",
         "send_preflight_failed": "Не удалось подготовить отправку. Пост не отправлен.",
+        "suggestion_access_denied": "VK не разрешил предложку этому аккаунту. Пост не отправлен.",
+        "community_join_failed": "VK не подтвердил подписку на группу. Пост не отправлен.",
         "wall_post_outcome_unknown": "Результат отправки неизвестен. Повторять пост нельзя.",
     }
     if code is not None and code in messages:
