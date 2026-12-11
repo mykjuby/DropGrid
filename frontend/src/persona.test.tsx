@@ -25,7 +25,7 @@ const photo = (kind: "selfie" | "other", id: string): PersonaPhoto => ({
   created_at: "2026-10-14",
 });
 
-function mockApi() {
+function mockApi(prepared = false) {
   const accounts = [
     {
       id: "a",
@@ -76,21 +76,45 @@ function mockApi() {
           data = photos[account].at(-1);
         } else data = photos[account];
       } else if (url.includes("account-pool")) data = [];
+      else if (url.includes("preparation-workflow"))
+        data = prepared ? { state: "ready", stage: "complete", total: 150, completed: 150 } : null;
       else if (url.includes("prepare-workflow")) data = { state: "queued" };
       return new Response(JSON.stringify(data), { status: 200 });
     });
 }
 
-it("counts the girl accounts needed, asks for their tokens and two photos each", async () => {
+it("starts photo-only preparation with one account and defers dating", async () => {
   const fetch = mockApi();
   render(<CampaignWorkflow campaign={campaign} onChanged={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByLabelText(/Аня · жен\. · квота/));
+  await screen.findByText(/Добавьте аккаунты и фото для знакомств перед отправкой/);
+  await user.click(screen.getByRole("button", { name: "Подготовить кампанию" }));
+  const call = fetch.mock.calls.find(([url]) => String(url).endsWith("prepare-workflow"));
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+    account_ids: ["a"],
+    persona_account_ids: [],
+    auto_send: false,
+  });
+});
+
+it("adds girl accounts and their photos after initial preparation", async () => {
+  const fetch = mockApi(true);
+  render(
+    <CampaignWorkflow
+      campaign={{ ...campaign, status: "ready", preparation_state: "ready" }}
+      onChanged={vi.fn()}
+    />,
+  );
   const user = userEvent.setup();
   const block = (
     await screen.findByRole("heading", {
       name: "Знакомства и селфи — фото девочки",
     })
   ).closest("section")!;
-  const prepare = screen.getByRole("button", { name: "Подготовить кампанию" });
+  const prepare = await screen.findByRole("button", {
+    name: "Сохранить аккаунты и дополнить фото",
+  });
   expect(within(block).getByText("2")).toBeInTheDocument();
   expect(within(block).getByText(/ЗНАКОМСТВА \(150\)/)).toBeInTheDocument();
   expect(within(block).getByRole("alert")).toHaveTextContent(
@@ -171,6 +195,7 @@ it("counts the girl accounts needed, asks for their tokens and two photos each",
   expect(JSON.parse(String(body))).toEqual({
     account_ids: ["a", "b"],
     persona_account_ids: ["a", "b"],
+    remaining_photos_only: true,
     auto_send: false,
   });
 });

@@ -183,6 +183,7 @@ export type CampaignPreflight = {
   persona_account_missing?: number;
   persona_photo_mismatch?: number;
   persona_photos_incomplete?: number;
+  persona_media_missing?: number;
   review_pending?: number;
   total: number;
   resolved_sendable: number;

@@ -15,9 +15,11 @@ import {
 export function CampaignSendControls({
   campaign,
   onChanged,
+  revision = 0,
 }: {
   campaign: Campaign;
   onChanged: () => void;
+  revision?: number;
 }) {
   const accounts = useLoad(
     (signal) =>
@@ -31,7 +33,7 @@ export function CampaignSendControls({
           quota: number;
         }[]
       >(`/campaigns/${campaign.id}/account-pool`, { signal }),
-    [campaign.id, campaign.preparation_state],
+    [campaign.id, campaign.preparation_state, revision],
   );
   const [limit, setLimit] = useState("1");
   const [full, setFull] = useState(false);
@@ -51,7 +53,7 @@ export function CampaignSendControls({
       campaign.status === "ready" && validLimit
         ? campaignsApi.preflight(campaign.id, scope, signal)
         : Promise.resolve(undefined),
-    [campaign.id, campaign.status, campaign.preparation_state, limit, full],
+    [campaign.id, campaign.status, campaign.preparation_state, limit, full, revision],
   );
   async function act() {
     setBusy(true);
@@ -133,6 +135,13 @@ export function CampaignSendControls({
                   Для {report.data.persona_account_missing} пабликов знакомств и
                   селфи не выбраны аккаунты-девочки. Выберите их в «Настройках»
                   и подготовьте кампанию.
+                </p>
+              )}
+              {full && !!report.data?.persona_media_missing && (
+                <p role="alert">
+                  У {report.data.persona_media_missing} пабликов знакомств и
+                  селфи ещё нет фото. Добавьте аккаунты и фото в «Настройках»,
+                  затем нажмите «Сохранить аккаунты и дополнить фото».
                 </p>
               )}
               {!!report.data?.persona_photos_incomplete && (

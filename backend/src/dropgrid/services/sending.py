@@ -177,6 +177,7 @@ async def preflight(
     selected: list[tuple[Submission, str | None]] = []
     intended_rows: list[tuple[Submission, Community]] = []
     missing = invalid = assigned = unavailable = incompatible = eligible = 0
+    persona_media_missing = 0
     checked: dict[UUID, bool] = {}
     for row, community, asset in rows:
         if row.status == SubmissionStatus.skipped and row.error_code == CAMPAIGN_COMMUNITY_EXCLUDED:
@@ -203,6 +204,7 @@ async def preflight(
                 # No photo was found: this community is skipped, the rest still go.
                 reason = "media_missing"
                 missing += 1
+                persona_media_missing += int(places.get(community.id, UNPLACED).persona)
             elif max_submissions is not None and len(intended_rows) >= max_submissions:
                 reason = "pilot_scope_excluded"
             else:
@@ -295,6 +297,7 @@ async def preflight(
         and not invalid
         and not failures
         and not incomplete
+        and (max_submissions is not None or not persona_media_missing)
         and not review_pending
         and all(
             (
@@ -331,6 +334,7 @@ async def preflight(
             reason == "persona_photo_mismatch" for reason in failures.values()
         ),
         "persona_photos_incomplete": len(incomplete),
+        "persona_media_missing": persona_media_missing,
         "review_pending": review_pending,
         "assigned_per_account": [
             {

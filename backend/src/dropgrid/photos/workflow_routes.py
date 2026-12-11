@@ -60,6 +60,7 @@ class WorkflowInput(Input):
     persona_account_ids: list[UUID] | None = Field(default=None, max_length=200)
     # False: only select photos. True: also suggest the posts once photos are ready.
     auto_send: bool = False
+    remaining_photos_only: bool = False
 
 
 class ChoiceInput(Input):
@@ -79,6 +80,7 @@ async def prepare_workflow(
         data.account_ids,
         persona_ids=data.persona_account_ids,
         auto_send=data.auto_send,
+        remaining_photos_only=data.remaining_photos_only,
     )
     return {
         "id": job.id,

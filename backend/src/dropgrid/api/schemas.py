@@ -240,6 +240,7 @@ class CampaignPreflight(BaseModel):
     persona_account_missing: int = 0
     persona_photo_mismatch: int = 0
     persona_photos_incomplete: int = 0
+    persona_media_missing: int = 0
     assigned_per_account: list[dict[str, object]] = Field(default_factory=list)
     review_pending: int = 0
     ready: bool

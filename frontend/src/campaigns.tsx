@@ -838,6 +838,7 @@ export function CampaignDetailPage() {
                 <summary>Отправка</summary>
                 <CampaignSendControls
                   campaign={state.data}
+                  revision={revision}
                   onChanged={() => setRevision((n) => n + 1)}
                 />
               </details>

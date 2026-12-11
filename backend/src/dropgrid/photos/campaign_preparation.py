@@ -16,7 +16,7 @@ from dropgrid.db.models import (
     Submission,
     utcnow,
 )
-from dropgrid.domain.enums import CampaignStatus
+from dropgrid.domain.enums import CampaignStatus, SubmissionStatus
 from dropgrid.integrations.vk.read_only import preparation_read_only
 from dropgrid.photos.conflicts import PhotoConflict
 from dropgrid.photos.engine import PhotoEngine
@@ -40,6 +40,7 @@ async def enqueue(
     *,
     persona_ids: list[UUID] | None = None,
     auto_send: bool | None = None,
+    remaining_photos_only: bool = False,
 ) -> CampaignPreparationJob:
     """``auto_send`` None keeps the campaign's choice (retries); a bool sets it."""
     campaign = await locked_campaign(session, campaign_id)
@@ -54,6 +55,8 @@ async def enqueue(
     )
     if old and old.state in {"queued", "running"}:
         return old
+    if remaining_photos_only and (old is None or old.state != "ready"):
+        raise ConflictError("Finish initial photo preparation first")
     accounts = await pool(session, campaign_id, engine.planner.settings, account_ids)
     usable = [a for a, _, _ in accounts if usable_account(a)]
     if account_ids is not None and len(usable) != len(set(account_ids)):
@@ -78,6 +81,24 @@ async def enqueue(
         session, campaign_id, [a.id for a in usable], engine.planner.settings, persona_ids
     )
     report = await prepare_campaign(session, campaign_id)
+    if remaining_photos_only:
+        assert old is not None
+        submission_ids = list(
+            (
+                await session.scalars(
+                    select(Submission.id)
+                    .where(
+                        Submission.campaign_id == campaign_id,
+                        Submission.status == SubmissionStatus.pending,
+                        Submission.media_asset_id.is_(None),
+                    )
+                    .order_by(Submission.id)
+                )
+            ).all()
+        )
+        if not submission_ids:
+            await session.flush()
+            return old
     campaign.preparation_state = "preparing"
     if old:
         job = old
@@ -304,10 +325,10 @@ class CampaignPreparation:
                     self.engine.planner.settings,
                 )
                 allocations = cast(dict[UUID, UUID], report["_assignments"])
-                for row in rows:
-                    fresh = await session.get(Submission, row.id)
-                    assert fresh
-                    fresh.account_id = allocations.get(row.id)
+                for fresh in await session.scalars(
+                    select(Submission).where(Submission.campaign_id == campaign_id)
+                ):
+                    fresh.account_id = allocations.get(fresh.id)
                 memberships = (
                     await session.scalars(
                         select(CampaignAccount).where(CampaignAccount.campaign_id == campaign_id)

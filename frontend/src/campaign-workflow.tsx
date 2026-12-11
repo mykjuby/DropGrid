@@ -313,6 +313,11 @@ export function CampaignWorkflow({
   }
   const neededAccounts = Math.ceil(campaign.community_count / POSTS_PER_ACCOUNT);
   const enoughAccounts = queue.length >= neededAccounts;
+  const remainingPhotos =
+    campaign.status === "ready" && job.data?.state === "ready";
+  const requirePersona = autoSend || remainingPhotos;
+  const girlPhotosReady = personaReady(persona.data, usable, girls, photoCounts);
+  const preparationAccounts = girlPhotosReady ? queue : selected;
   const stage =
     campaign.status === "draft"
       ? "Настройки"
@@ -392,7 +397,9 @@ export function CampaignWorkflow({
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {["draft", "ready"].includes(campaign.status) && (
-        <details open={stage === "Настройки"}>
+        <details
+          open={stage === "Настройки" || (remainingPhotos && dating && !girlPhotosReady)}
+        >
           <summary>Настройки</summary>
           <fieldset disabled={busy || !!active}>
             <legend>Аккаунты для отправки</legend>
@@ -435,6 +442,7 @@ export function CampaignWorkflow({
                 onPhotos={(id, n) =>
                   setGirlPhotos((current) => ({ ...current, [id]: n }))
                 }
+                deferred={!requirePersona}
               />
             )}
             {!campaign.is_dry_run && (
@@ -475,19 +483,24 @@ export function CampaignWorkflow({
             <button
               className="primary"
               disabled={
-                !queue.length ||
-                !personaReady(persona.data, usable, girls, photoCounts) ||
+                !preparationAccounts.length ||
+                (requirePersona && !girlPhotosReady) ||
                 (autoSend && !enoughAccounts)
               }
               onClick={() =>
                 void action(`/campaigns/${campaign.id}/prepare-workflow`, {
-                  account_ids: queue,
-                  ...(dating ? { persona_account_ids: girls } : {}),
+                  account_ids: preparationAccounts,
+                  ...(dating
+                    ? { persona_account_ids: girlPhotosReady ? girls : [] }
+                    : {}),
+                  ...(remainingPhotos ? { remaining_photos_only: true } : {}),
                   auto_send: autoSend && !campaign.is_dry_run,
                 })
               }
             >
-              Подготовить кампанию
+              {remainingPhotos
+                ? "Сохранить аккаунты и дополнить фото"
+                : "Подготовить кампанию"}
             </button>
           </fieldset>
           {!campaign.is_dry_run && (

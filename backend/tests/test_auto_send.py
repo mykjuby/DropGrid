@@ -7,12 +7,19 @@ from test_campaign_sender import USER, seed
 from test_photo_integration import prepared
 
 from dropgrid.config import Settings
-from dropgrid.db.models import Account, Campaign, CampaignPreparationJob, Submission, utcnow
+from dropgrid.db.models import (
+    Account,
+    Campaign,
+    CampaignPreparationJob,
+    GridCommunity,
+    Submission,
+    utcnow,
+)
 from dropgrid.domain.enums import CampaignStatus, SubmissionStatus
 from dropgrid.photos.campaign_preparation import enqueue
 from dropgrid.photos.conflicts import PhotoConflict
-from dropgrid.services.account_pools import accounts_needed
-from dropgrid.services.sending import AUTOSTART_RECHECK, autostart
+from dropgrid.services.account_pools import accounts_needed, persona_accounts, pool
+from dropgrid.services.sending import AUTOSTART_RECHECK, autostart, preflight
 
 
 @pytest.mark.parametrize(
@@ -66,6 +73,46 @@ async def test_suggesting_posts_needs_an_account_per_hundred_publics(sessions):
 async def campaign_state(sessions, cid):
     async with sessions() as db:
         return await db.get(Campaign, cid)
+
+
+@pytest.mark.integration
+async def test_expand_pool_and_prepare_only_missing_photos(sessions, tmp_path):
+    cid, first, asset_id, (regular, dating), storage = await seed(sessions, tmp_path, count=2)
+    async with sessions() as db, db.begin():
+        girl = Account(name="Girl", vk_user_id=USER + 1, encrypted_access_token="mock-only")
+        db.add(girl)
+        await db.flush()
+        girl_id = girl.id
+        campaign = await db.get(Campaign, cid)
+        missing = await db.get(Submission, dating)
+        member = await db.get(GridCommunity, (campaign.grid_id, missing.community_id))
+        member.category = "ЗНАКОМСТВА"
+        missing.media_asset_id = None
+        job = await enqueue(db, cid, engine(), [first], persona_ids=[], auto_send=False)
+        assert job.total == 2
+        job.state, job.stage, campaign.preparation_state = "ready", "complete", "ready"
+
+    settings = engine().planner.settings
+    async with sessions() as db, db.begin():
+        report, _ = await preflight(db, cid, None, None, storage, settings)
+        assert report["persona_media_missing"] == 1
+        assert not report["ready"]
+        report, _ = await preflight(db, cid, None, 1, storage, settings)
+        assert report["ready"]
+        job = await enqueue(
+            db,
+            cid,
+            engine(),
+            [first, girl_id],
+            persona_ids=[girl_id],
+            auto_send=False,
+            remaining_photos_only=True,
+        )
+        assert job.state == "queued" and job.total == 1
+        assert job.submission_scope == [str(dating)]
+        assert (await db.get(Submission, regular)).media_asset_id == asset_id
+        assert [a.id for a, _, _ in await pool(db, cid, settings)] == [first, girl_id]
+        assert await persona_accounts(db, cid) == {girl_id}
 
 
 @pytest.mark.integration

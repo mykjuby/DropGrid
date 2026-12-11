@@ -51,7 +51,7 @@ campaigns keep their persisted assignment.
 ## Dating and selfie publics (girl photos)
 
 Grid categories whose name contains «знакомств» or «селфи» (also `selfie`/`dating`) are
-persona categories. They need no gender column in **Categories**. Before preparation the
+persona categories. They need no gender column in **Categories**. In campaign settings the
 campaign counts these publics and shows ⌈publics / quota⌉ girl-account slots (1 account =
 `ACCOUNT_CAMPAIGN_SEND_QUOTA`, 100 publics). Each slot takes an already connected account
 or a new one connected by token right there (`/accounts/connect`; marked female when it
@@ -59,7 +59,13 @@ has no gender). Each girl account has any number of selfies and other photos, at
 one of each and at most 30 (`POST /accounts/{id}/persona-photos?kind=selfie|other`: raw
 JPEG/PNG/WEBP, optional tags such as «в зеркале»; `PATCH`/`DELETE .../{media_asset_id}`
 moves a photo between kinds, retags or removes it; selfies are always tagged «селфи»).
-Preparation is blocked until capacity covers every public and every girl has both kinds.
+For **Только подобрать фото**, one usable VK account can prepare regular categories
+before the girl accounts and their photos are available. The same campaign keeps the
+dating/selfie submissions for later. When the initial job completes, select the full
+pool, add the girl accounts and both kinds of photo, and use **Сохранить аккаунты и
+дополнить фото**. This prepares rows still missing photos and preserves existing selections.
+**Подобрать фото и предложить посты** requires the full pool and photos up front.
+A full send waits for eligible dating/selfie submissions to have their own photos.
 
 A girl's photo belongs to her account (one VK token) only: `account_persona_photos` has a
 unique `media_asset_id`; uploads reject a photo linked to or already sent by another

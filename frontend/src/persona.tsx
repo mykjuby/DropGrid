@@ -54,6 +54,7 @@ export function PersonaSetup({
   onGirls,
   onPhotos,
   onAccountsChanged,
+  deferred = false,
 }: {
   summary: CampaignPersona;
   accounts: Account[];
@@ -62,6 +63,7 @@ export function PersonaSetup({
   onGirls: (ids: string[]) => void;
   onPhotos: (accountId: string, counts: PhotoCounts) => void;
   onAccountsChanged: () => void;
+  deferred?: boolean;
 }) {
   const [adding, setAdding] = useState(false);
   const needed = accountsNeeded(summary);
@@ -118,7 +120,12 @@ export function PersonaSetup({
           + Ещё аккаунт-девочка
         </button>
       )}
-      {capacity < summary.targets && (
+      {deferred && capacity < summary.targets ? (
+        <p className="note">
+          Начните с одного подключённого аккаунта. Добавьте аккаунты и фото для
+          знакомств перед отправкой.
+        </p>
+      ) : capacity < summary.targets && (
         <p role="alert">
           Не хватает аккаунтов-девочек: подключено на {capacity} из{" "}
           {summary.targets} пабликов.
