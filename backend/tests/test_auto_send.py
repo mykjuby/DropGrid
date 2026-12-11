@@ -11,6 +11,7 @@ from dropgrid.db.models import (
     Account,
     Campaign,
     CampaignPreparationJob,
+    Community,
     GridCommunity,
     Submission,
     utcnow,
@@ -149,6 +150,23 @@ async def test_autostart_suggests_posts_once_photos_are_ready(sessions, tmp_path
     assert {r.status for r in rows} == {SubmissionStatus.pending}
     # Already running: never started twice.
     assert await autostart(sessions, storage, settings, {}) == 0
+
+
+@pytest.mark.integration
+async def test_stale_allowlist_blocks_autostart_without_consuming_submissions(sessions, tmp_path):
+    cid, _, _, ids, storage = await seed(sessions, tmp_path, count=2)
+    async with sessions() as db, db.begin():
+        campaign = await db.get(Campaign, cid)
+        campaign.auto_send, campaign.preparation_state = True, "ready"
+        first = await db.get(Submission, ids[0])
+        group_id = (await db.get(Community, first.community_id)).vk_group_id
+    settings = Settings(_env_file=None, vk_test_allowed_community_ids=frozenset({group_id}))
+    assert await autostart(sessions, storage, settings, {}) == 0
+    async with sessions() as db:
+        assert (await db.get(Campaign, cid)).status == CampaignStatus.ready
+        for row in await db.scalars(select(Submission).where(Submission.id.in_(ids))):
+            assert row.status == SubmissionStatus.pending
+            assert row.vk_send_phase is None and row.attempt_count == 0
 
 
 @pytest.mark.integration

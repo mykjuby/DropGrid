@@ -537,6 +537,77 @@ async def test_durable_workflow_enqueue_idempotent_and_cancel_no_reads(client, s
 
 
 @pytest.mark.integration
+async def test_photo_batch_timeout_preserves_cursor_and_releases_planner_lease(
+    client, sessions, monkeypatch
+):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from dropgrid.db.models import CampaignPreparationJob, MediaAsset, PhotoPlanLease
+    from dropgrid.integrations.vk.read_only import preparation_read_only
+    from dropgrid.photos.campaign_preparation import CampaignPreparation
+
+    cid = await prepared(sessions, count=4)
+    async with sessions() as db, db.begin():
+        a = account(1)
+        db.add(a)
+        await db.flush()
+        campaign = await db.get(Campaign, cid)
+        campaign.preparation_state = "preparing"
+        asset = MediaAsset(storage_key="preserved.jpg")
+        db.add(asset)
+        await db.flush()
+        existing = await db.scalar(select(Submission).where(Submission.campaign_id == cid))
+        existing.media_asset_id = asset.id
+        job = CampaignPreparationJob(
+            campaign_id=cid,
+            account_id=a.id,
+            stage="photos",
+            completed=1,
+            total=4,
+        )
+        db.add(job)
+        await db.flush()
+        jid = job.id
+        before = [
+            (s.id, s.media_asset_id, s.status, s.photo_attention)
+            for s in (await db.scalars(select(Submission).where(Submission.campaign_id == cid)))
+        ]
+    engine = client._transport.app.state.photo_engine
+
+    async def stalled(*args):
+        assert preparation_read_only.get()
+        await asyncio.sleep(10)
+
+    plan = AsyncMock(side_effect=stalled)
+    monkeypatch.setattr(engine.planner, "_plan", plan)
+    monkeypatch.setattr("dropgrid.photos.campaign_preparation.PHOTO_BATCH_TIMEOUT_SECONDS", 0.05)
+    worker = CampaignPreparation(engine, SimpleNamespace(sessions=sessions))
+    for expected in ["queued", "failed"]:
+        assert await worker.tick() == 1
+        assert not preparation_read_only.get()
+        async with sessions() as db:
+            job = await db.get(CampaignPreparationJob, jid)
+            assert job.state == expected and job.completed == 1
+            assert job.lease_token is None and job.lease_until is None
+            assert await db.get(PhotoPlanLease, cid) is None
+            after = [
+                (s.id, s.media_asset_id, s.status, s.photo_attention)
+                for s in (await db.scalars(select(Submission).where(Submission.campaign_id == cid)))
+            ]
+            assert sorted(before) == sorted(after)
+    assert plan.await_count == 2
+    # The lease token changes, but the campaign and exact batch must not.
+    assert plan.await_args_list[0].args[0] == plan.await_args_list[1].args[0] == cid
+    assert plan.await_args_list[0].args[3] == plan.await_args_list[1].args[3]
+    async with sessions() as db:
+        job = await db.get(CampaignPreparationJob, jid)
+        assert job.error_code == "photo_planning_timeout"
+        assert (await db.get(Campaign, cid)).preparation_state == "failed"
+
+
+@pytest.mark.integration
 async def test_connect_preserves_development_only_import_guard(client, sessions):
     async with VKClient(
         Settings(_env_file=None, app_env="production"),

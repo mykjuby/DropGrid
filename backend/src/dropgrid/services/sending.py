@@ -379,6 +379,22 @@ async def start_campaign(
             "grid category distribution"
         )
     allocations = cast(dict[UUID, UUID], report["_assignments"])
+    # Check the whole intended scope before queuing anything. A stale deployment
+    # allowlist must not consume per-submission attempts partway through a campaign.
+    allowlist = settings.vk_test_allowed_community_ids
+    if allowlist:
+        targets = await session.scalars(
+            select(Community.vk_group_id)
+            .join(Submission, Submission.community_id == Community.id)
+            .where(Submission.id.in_(allocations))
+        )
+        outside = sum(group_id not in allowlist for group_id in targets)
+        if outside:
+            logger.warning(
+                "campaign.start.scope_blocked",
+                extra={"campaign_id": str(campaign_id), "excluded_count": outside},
+            )
+            raise ConflictError(f"Configured sending scope excludes {outside} campaign communities")
     # Accounts in their send sequence; allocation insertion order is the send order.
     selected_ids = list(dict.fromkeys(allocations.values()))
     send_order = {row_id: position for position, row_id in enumerate(allocations)}

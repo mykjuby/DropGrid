@@ -29,6 +29,9 @@ from dropgrid.services.catalog import ConflictError
 from dropgrid.services.sending import preflight, usable_account
 
 PHOTO_BATCH_SIZE = 3
+# Bound the whole batch, not each of its sequential source/ranking operations.
+# This must stay below the planner's ten-minute lease.
+PHOTO_BATCH_TIMEOUT_SECONDS = 300
 
 
 async def enqueue(
@@ -260,11 +263,13 @@ class CampaignPreparation:
                     stage, completed = "photos", 0
             else:
                 batch = rows[completed : completed + PHOTO_BATCH_SIZE]
-                result = (
-                    await self.engine.planner.plan(
-                        campaign_id, MediaPlanInput(), submission_ids=[r.id for r in batch]
-                    )
-                ).model_dump(mode="json")
+                async with asyncio.timeout(PHOTO_BATCH_TIMEOUT_SECONDS):
+                    result = (
+                        await self.engine.planner.plan(
+                            campaign_id, MediaPlanInput(), submission_ids=[r.id for r in batch]
+                        )
+                    ).model_dump(mode="json")
+                progress_result.update(timeout_batch_offset=None, timeout_batch_attempts=0)
                 progress_result["near_duplicate_exclusions"] = int(
                     cast(int, progress_result.get("near_duplicate_exclusions", 0))
                 ) + int(result.get("near_duplicate_exclusions", 0))
@@ -274,6 +279,17 @@ class CampaignPreparation:
                         utcnow() - created_at
                     ).total_seconds() - float(cast(float, progress_result.get("warmup_seconds", 0)))
                     stage = "complete"
+        except TimeoutError:
+            # Keep the cursor and existing choices. Retry this read-only batch once;
+            # never silently count timed-out communities as prepared.
+            attempts = (
+                int(cast(int, progress_result.get("timeout_batch_attempts", 0)))
+                if progress_result.get("timeout_batch_offset") == completed
+                else 0
+            ) + 1
+            progress_result.update(timeout_batch_offset=completed, timeout_batch_attempts=attempts)
+            if attempts >= 2:
+                error = "photo_planning_timeout"
         except Exception:
             # One failed community/batch must not discard a full-grid preparation.
             failed_rows = rows[
