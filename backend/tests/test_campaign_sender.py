@@ -545,6 +545,55 @@ async def test_concurrent_workers_and_live_expired_lease_do_not_overlap(sessions
     assert [m for m, _ in seen2].count("wall.post") == 1
 
 
+async def test_campaign_workers_isolate_scope_and_share_account_lock(sessions, tmp_path):
+    first_campaign, first_account, asset, (first_row,), storage = await seed(sessions, tmp_path)
+    await start(sessions, (first_campaign, first_account, asset, [first_row], storage))
+    async with sessions() as db, db.begin():
+        original = await db.get(Campaign, first_campaign)
+        original_row = await db.get(Submission, first_row)
+        second = Campaign(
+            name="Second campaign",
+            grid_id=original.grid_id,
+            track_url=original.track_url,
+            track_owner_id=original.track_owner_id,
+            track_audio_id=original.track_audio_id,
+            status=CampaignStatus.ready,
+        )
+        different = Account(
+            name="Second sender", vk_user_id=USER + 1, encrypted_access_token="mock-only"
+        )
+        db.add_all([second, different])
+        await db.flush()
+        second_campaign, second_account = second.id, different.id
+        row = Submission(
+            campaign_id=second_campaign,
+            community_id=original_row.community_id,
+            media_asset_id=asset,
+        )
+        db.add(row)
+        await db.flush()
+        second_row = row.id
+        await start_campaign(db, second_campaign, first_account, None, storage, Settings())
+
+    first, _, _ = mock(sessions, storage)
+    second, _, _ = mock(sessions, storage)
+    first.client.settings.vk_sender_campaign_id = first_campaign
+    second.client.settings.vk_sender_campaign_id = second_campaign
+    async with second._claimed(first_row) as outside_scope:
+        assert outside_scope is None
+
+    async with first._claimed(first_row) as claimed:
+        assert claimed is not None
+        # A long-running sender can outlast the pacing timer. The account lock still holds.
+        await due(sessions, first_row)
+        async with second._claimed(second_row) as blocked:
+            assert blocked is None
+        async with sessions() as db, db.begin():
+            (await db.get(Submission, second_row)).account_id = second_account
+        async with second._claimed(second_row) as parallel:
+            assert parallel is not None and parallel.campaign_id == second_campaign
+
+
 async def test_same_asset_is_freshly_uploaded_per_submission_and_paced(sessions, tmp_path):
     data = await seed(sessions, tmp_path, count=2)
     await start(sessions, data)
@@ -658,6 +707,10 @@ async def test_runtime_preconditions_do_not_write(sessions, tmp_path, problem):
     )
     await sender.tick(data[3][0])
     assert seen == []
+    if problem == "outside_allowlist":
+        row = await get(sessions, data[3][0])
+        assert row.status == SubmissionStatus.pending
+        assert row.attempt_count == 0
 
 
 async def test_pilot_scope_and_lifecycle_and_cancellation(sessions, tmp_path):
@@ -850,13 +903,15 @@ async def test_stale_lease_cannot_commit_receipt_or_write_boundary(sessions, tmp
     data = await seed(sessions, tmp_path)
     await start(sessions, data)
     sender, seen, _ = mock(sessions, data[4])
-    claim = await sender._claim(data[3][0])
+    async with sender._claimed(data[3][0]) as claim:
+        assert claim is not None
     await due(sessions, claim.id)
-    replacement = await sender._claim(claim.id)
-    assert replacement.vk_send_guid == claim.vk_send_guid
-    assert replacement.vk_send_lease_token != claim.vk_send_lease_token
-    assert not await sender._save(claim, vk_send_receipt_post_id=123)
-    assert not await sender._wall_boundary(claim)
+    async with sender._claimed(claim.id) as replacement:
+        assert replacement is not None
+        assert replacement.vk_send_guid == claim.vk_send_guid
+        assert replacement.vk_send_lease_token != claim.vk_send_lease_token
+        assert not await sender._save(claim, vk_send_receipt_post_id=123)
+        assert not await sender._wall_boundary(claim)
     assert seen == []
 
 
@@ -894,7 +949,7 @@ def stale_suggestion(post_id, days_ago, from_id=USER, post_type="suggest", owner
     }
 
 
-async def tracked_old_suggestion(sessions, data, post_id):
+async def tracked_old_suggestion(sessions, data, post_id, *, status=CampaignStatus.cancelled):
     """A suggestion from an earlier campaign that is still on moderation."""
     cid, aid, _, ids, _ = data
     async with sessions() as s, s.begin():
@@ -904,7 +959,7 @@ async def tracked_old_suggestion(sessions, data, post_id):
             name="Earlier",
             grid_id=current.grid_id,
             track_url=current.track_url,
-            status=CampaignStatus.monitoring,
+            status=status,
         )
         s.add(old)
         await s.flush()
@@ -957,6 +1012,16 @@ async def test_stale_own_suggestions_are_deleted_before_a_new_one(sessions, tmp_
     assert old.status == SubmissionStatus.not_found and old.error_code == "suggestion_withdrawn"
     assert old.vk_next_check_at is None
     assert (await get(sessions, data[3][0])).status == SubmissionStatus.submitted
+
+
+async def test_cleanup_keeps_suggestions_from_another_active_campaign(sessions, tmp_path):
+    data = await seed(sessions, tmp_path)
+    await start(sessions, data)
+    tracked = await tracked_old_suggestion(sessions, data, 7, status=CampaignStatus.monitoring)
+    sender, seen, _ = mock(sessions, data[4], suggestions=[stale_suggestion(7, 6)])
+    assert await sender.tick(data[3][0])
+    assert "wall.delete" not in [method for method, _ in seen]
+    assert (await get(sessions, tracked)).status == SubmissionStatus.submitted
 
 
 @pytest.mark.parametrize("failure", ["lookup", "delete"])

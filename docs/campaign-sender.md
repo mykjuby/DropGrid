@@ -11,9 +11,10 @@ when no earlier account (by `send_order`) has queued/claimed/uploaded work left.
 sends its own gender's categories first, then unisex ones. Receipt read-back and unknown
 outcomes never hold the next account back; failed rows count as finished.
 Before each new suggestion the sender lists the account's own suggestions in that
-community (`wall.get filter=suggests`) and deletes (`wall.delete`) every one VK still
-reports as `post_type=suggest` by this account and older than
-`VK_STALE_SUGGESTION_DAYS` (default 5). A tracked Submission for a deleted post becomes
+community (`wall.get filter=suggests`) and deletes (`wall.delete`) old unpublished
+suggestions from that account. The age threshold is `VK_STALE_SUGGESTION_DAYS`
+(default 5). Suggestions tracked by running or monitoring campaigns are protected.
+A tracked Submission for a deleted post becomes
 `not_found` with `suggestion_withdrawn` and leaves publication monitoring. Cleanup is
 best effort: lookup/delete failures are logged and never block the new suggestion.
 Published posts are never touched: VK does not list them as suggestions.
@@ -22,7 +23,7 @@ The official schema documents `wall.delete` only generically (user token; errors
 suggestion in a foreign community must be confirmed live. Check one community without
 the sender: `diagnostics suggest-cleanup --account-id UUID --community-id ID --dry-run`
 only lists stale own suggestions; without `--dry-run` it requires `VK_WRITE_ENABLED=true`
-and the community in `VK_TEST_ALLOWED_COMMUNITY_IDS`, deletes with the sender's rule and
+and the community in `VK_TEST_ALLOWED_COMMUNITY_IDS`, deletes the matching suggestions and
 reports deleted IDs and per-post VK error codes. `--max-age-days` overrides the age.
 Every intended row must have a valid, enabled local JPEG whose hash and dimensions
 agree with MediaAsset; rows without an assigned photo are skipped (`media_missing`). Preflight never contacts VK. Start
@@ -74,6 +75,14 @@ controlled test with exactly `242100737`. With an empty allowlist, explicitly
 starting a Campaign and enabling writes permits its validated scope; the test
 allowlist is not a production account rotation system.
 
+A shared sender can serve several campaigns. Each campaign uses the rows queued
+at its own start. Set `VK_SENDER_CONCURRENCY` to 2–4 to process multiple campaigns
+at once when their next rows use different VK accounts. A sender launched for a
+specific campaign can set `VK_SENDER_CAMPAIGN_ID` to that campaign's UUID. Its
+autostart, sends and receipt processing stay in that campaign. This is the mode
+to use for a one-campaign test allowlist. Rows outside a sender's test allowlist
+stay queued and can be processed by a sender with the appropriate scope.
+
 ## Durable boundaries
 
 `queued → claimed → photo_uploaded → wall_post_started → receipt_received →
@@ -90,9 +99,10 @@ assets can be reused; remote photo attachments cannot. Caption is optional;
 attachments are photo then the Campaign's already parsed audio.
 
 PostgreSQL `FOR UPDATE SKIP LOCKED` claims have 15-minute fenced leases. A dedicated
-AUTOCOMMIT connection holds a session advisory lock for the pipeline, bounding
-all sender processes against the same DB to one concurrent send, including across
-Accounts. No DB transaction remains open across HTTP. Persisted per-Account
+AUTOCOMMIT connection holds session advisory locks for the campaign and VK account
+for the entire attempt. Other campaigns with different accounts can make progress
+at the same time. Stop old sender processes before deploying the new locking scheme.
+No DB transaction remains open across HTTP. Persisted per-Account
 `vk_next_send_at` adds conservative pacing (`VK_SEND_INTERVAL_SECONDS=60`).
 Cancelled campaigns cannot cross a new wall-post boundary. A boundary already
 committed before cancellation represents an in-flight operation and cannot be

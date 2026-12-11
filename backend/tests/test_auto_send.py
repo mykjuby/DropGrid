@@ -1,5 +1,6 @@
 from datetime import timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -114,6 +115,22 @@ async def test_expand_pool_and_prepare_only_missing_photos(sessions, tmp_path):
         assert (await db.get(Submission, regular)).media_asset_id == asset_id
         assert [a.id for a, _, _ in await pool(db, cid, settings)] == [first, girl_id]
         assert await persona_accounts(db, cid) == {girl_id}
+
+
+@pytest.mark.integration
+async def test_scoped_sender_autostarts_only_its_campaign(sessions, tmp_path):
+    cid, _, _, _, storage = await seed(sessions, tmp_path)
+    async with sessions() as db, db.begin():
+        campaign = await db.get(Campaign, cid)
+        campaign.auto_send, campaign.preparation_state = True, "ready"
+
+    settings = Settings(_env_file=None, vk_sender_campaign_id=uuid4())
+    assert await autostart(sessions, storage, settings, {}) == 0
+    assert (await campaign_state(sessions, cid)).status == CampaignStatus.ready
+
+    settings.vk_sender_campaign_id = cid
+    assert await autostart(sessions, storage, settings, {}) == 1
+    assert (await campaign_state(sessions, cid)).status == CampaignStatus.running
 
 
 @pytest.mark.integration

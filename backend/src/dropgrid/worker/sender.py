@@ -21,6 +21,35 @@ from dropgrid.services.sending import CampaignSender, autostart
 logger = logging.getLogger(__name__)
 
 
+async def wait_for_poll(stop: asyncio.Event, seconds: float) -> None:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        pass
+
+
+async def send_loop(sender: CampaignSender, stop: asyncio.Event, seconds: float) -> None:
+    while not stop.is_set():
+        try:
+            await sender.tick()
+        except (SQLAlchemyError, PostgresError, OSError, TimeoutError):
+            logger.warning("Sender cycle interrupted; persisted phases govern recovery")
+        await wait_for_poll(stop, seconds)
+
+
+async def start_ready_campaigns(
+    db: Database, storage: LocalMediaStorage, settings: Settings, stop: asyncio.Event
+) -> None:
+    checked: dict[UUID, datetime] = {}
+    while not stop.is_set():
+        try:
+            await autostart(db.sessions, storage, settings, checked)
+        except (SQLAlchemyError, PostgresError, OSError, TimeoutError):
+            # No exception bodies: they can contain SQL parameters/credentials.
+            logger.warning("Sender could not check for ready campaigns")
+        await wait_for_poll(stop, settings.worker_poll_seconds)
+
+
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     db = Database(settings)
     async with VKClient(settings) as client, WallPhotoUploader(client) as uploader:
@@ -32,19 +61,11 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
             storage,
             uploader,
         )
-        checked: dict[UUID, datetime] = {}
         try:
-            while not stop.is_set():
-                try:
-                    await autostart(db.sessions, storage, settings, checked)
-                    await sender.tick()
-                except (SQLAlchemyError, PostgresError, OSError, TimeoutError):
-                    # No exception bodies: they can contain SQL parameters/credentials.
-                    logger.warning("Sender cycle interrupted; persisted phases govern recovery")
-                try:
-                    await asyncio.wait_for(stop.wait(), timeout=settings.worker_poll_seconds)
-                except TimeoutError:
-                    pass
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(start_ready_campaigns(db, storage, settings, stop))
+                for _ in range(settings.vk_sender_concurrency):
+                    tasks.create_task(send_loop(sender, stop, settings.worker_poll_seconds))
         finally:
             await db.close()
 

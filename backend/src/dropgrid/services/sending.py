@@ -10,8 +10,8 @@ from typing import cast
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import and_, exists, literal, or_, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy import and_, exists, func, literal, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from dropgrid.config import Settings
@@ -68,9 +68,6 @@ from dropgrid.services.category_genders import UNPLACED, Placement, placements
 from dropgrid.services.publication import record_suggested_submission
 from dropgrid.services.vk_audio_identity import verify_suggestion_receipt
 
-# Session-level PostgreSQL lock bounds ALL sender processes to one pipeline globally.
-# It is held on a dedicated AUTOCOMMIT connection: never a transaction over HTTP.
-SENDER_LOCK = 0x44524753454E44
 LEASE = timedelta(minutes=15)
 # A campaign waiting for accounts, categories or girl photos is rechecked this often:
 # its preflight reads every prepared photo file.
@@ -451,20 +448,17 @@ async def autostart(
 ) -> int:
     """Start campaigns prepared with «предложить посты» as soon as their photos are ready."""
     now = utcnow()
+    query = select(Campaign.id).where(
+        Campaign.auto_send.is_(True),
+        Campaign.is_dry_run.is_(False),
+        Campaign.deleted_at.is_(None),
+        Campaign.status == CampaignStatus.ready,
+        Campaign.preparation_state == "ready",
+    )
+    if settings.vk_sender_campaign_id is not None:
+        query = query.where(Campaign.id == settings.vk_sender_campaign_id)
     async with sessions() as session:
-        waiting = (
-            await session.scalars(
-                select(Campaign.id)
-                .where(
-                    Campaign.auto_send.is_(True),
-                    Campaign.is_dry_run.is_(False),
-                    Campaign.deleted_at.is_(None),
-                    Campaign.status == CampaignStatus.ready,
-                    Campaign.preparation_state == "ready",
-                )
-                .order_by(Campaign.created_at, Campaign.id)
-            )
-        ).all()
+        waiting = (await session.scalars(query.order_by(Campaign.created_at, Campaign.id))).all()
     started = 0
     for campaign_id in waiting:
         if campaign_id in checked and now - checked[campaign_id] < AUTOSTART_RECHECK:
@@ -530,36 +524,42 @@ class CampaignSender:
         self.storage, self.uploader = storage, uploader
 
     @asynccontextmanager
-    async def _serialized(self) -> AsyncIterator[bool]:
-        # A session advisory lock also prevents an expired DB lease from overlapping a
-        # still-live uploader. Crash/disconnection releases it automatically.
+    async def _claimed(self, submission_id: UUID | None) -> AsyncIterator[Submission | None]:
+        # Campaign/account session locks fence live uploads after a DB lease expires.
+        # The dedicated autocommit connection never holds a transaction over VK HTTP.
         engine = cast(AsyncEngine, self.sessions.kw["bind"])
         async with engine.connect() as connection:
             connection = await connection.execution_options(isolation_level="AUTOCOMMIT")
-            acquired = await connection.scalar(
-                text("SELECT pg_try_advisory_lock(:key)"), {"key": SENDER_LOCK}
-            )
             try:
-                yield bool(acquired)
+                yield await self._claim(submission_id, connection)
             finally:
-                if acquired:
-                    try:
-                        await connection.execute(
-                            text("SELECT pg_advisory_unlock(:key)"), {"key": SENDER_LOCK}
-                        )
-                    except BaseException:
-                        # Never return a connection carrying a session lock to the pool.
-                        await connection.invalidate()
-                        raise
+                try:
+                    await connection.execute(text("SELECT pg_advisory_unlock_all()"))
+                except BaseException:
+                    # Never return a connection carrying a session lock to the pool.
+                    await connection.invalidate()
+                    raise
 
-    async def _claim(self, submission_id: UUID | None) -> Submission | None:
+    async def _claim(
+        self, submission_id: UUID | None, connection: AsyncConnection
+    ) -> Submission | None:
         now = utcnow()
+        settings = self.client.settings
         earlier = aliased(Submission)
+        last_started = (
+            select(
+                Submission.campaign_id,
+                func.max(Submission.vk_send_started_at).label("started_at"),
+            )
+            .group_by(Submission.campaign_id)
+            .subquery()
+        )
         async with self.sessions() as session, session.begin():
             query = (
                 select(Submission)
                 .join(Campaign)
                 .outerjoin(Account, Submission.account_id == Account.id)
+                .outerjoin(last_started, last_started.c.campaign_id == Submission.campaign_id)
                 .where(
                     Campaign.is_dry_run.is_(False),
                     Submission.vk_send_readback_attempts < MAX_READBACK_ATTEMPTS,
@@ -570,7 +570,7 @@ class CampaignSender:
                     or_(
                         Submission.vk_send_phase.in_(READBACK | {"wall_post_started"}),
                         and_(
-                            literal(self.client.settings.vk_write_enabled),
+                            literal(settings.vk_write_enabled),
                             or_(Account.vk_next_send_at.is_(None), Account.vk_next_send_at <= now),
                         ),
                     ),
@@ -601,39 +601,66 @@ class CampaignSender:
                     ),
                 )
                 .order_by(
-                    Submission.send_order.asc().nulls_last(), Submission.created_at, Submission.id
+                    last_started.c.started_at.asc().nulls_first(),
+                    Submission.send_order.asc().nulls_last(),
+                    Submission.created_at,
+                    Submission.id,
                 )
                 .with_for_update(of=Submission, skip_locked=True)
             )
+            if settings.vk_sender_campaign_id is not None:
+                query = query.where(Submission.campaign_id == settings.vk_sender_campaign_id)
+            if settings.vk_test_allowed_community_ids:
+                query = query.join(Community, Submission.community_id == Community.id).where(
+                    or_(
+                        Submission.vk_send_phase.not_in(PRE_WALL),
+                        Community.vk_group_id.in_(settings.vk_test_allowed_community_ids),
+                    )
+                )
             if submission_id:
                 query = query.where(Submission.id == submission_id)
-            # Bounded scan: a paused account must not starve receipt recovery.
-            for row in (await session.scalars(query.limit(20))).all():
+            # Defer a busy campaign for this tick so its queue cannot fill the scan.
+            skipped: set[UUID] = set()
+            handled: set[UUID] = set()
+            for _ in range(20):
+                row = await session.scalar(
+                    query.where(
+                        Submission.campaign_id.not_in(skipped), Submission.id.not_in(handled)
+                    ).limit(1)
+                )
+                if row is None:
+                    return None
+                if not await self._lock_send(connection, row):
+                    skipped.add(row.campaign_id)
+                    continue
+                handled.add(row.id)
                 if row.vk_send_phase == "wall_post_started":
                     row.error_code = "wall_post_outcome_unknown"
                     row.error_message = (
                         "Write outcome unknown; manual read-only reconciliation required"
                     )
                     row.vk_send_next_at = None
+                    await connection.execute(text("SELECT pg_advisory_unlock_all()"))
                     continue
                 if row.vk_send_phase in PRE_WALL:
-                    if not self.client.settings.vk_write_enabled:
-                        continue
                     account = await session.get(Account, row.account_id)
                     if account and account.vk_next_send_at and account.vk_next_send_at > now:
+                        await connection.execute(text("SELECT pg_advisory_unlock_all()"))
                         continue
                     if row.attempt_count >= MAX_UPLOAD_ATTEMPTS:
                         row.status = SubmissionStatus.failed
                         row.error_code = "photo_upload_attempts_exhausted"
                         row.error_message = "Photo upload attempt limit reached"
+                        await connection.execute(text("SELECT pg_advisory_unlock_all()"))
                         continue
                     row.attempt_count += 1
                     row.vk_send_phase = "claimed"
                     if account:
                         account.vk_next_send_at = now + timedelta(
-                            seconds=self.client.settings.vk_send_interval_seconds
+                            seconds=settings.vk_send_interval_seconds
                         )
                 elif row.vk_send_phase not in READBACK:
+                    await connection.execute(text("SELECT pg_advisory_unlock_all()"))
                     continue
                 row.status = SubmissionStatus.sending
                 row.vk_send_guid = row.vk_send_guid or row.id
@@ -641,6 +668,19 @@ class CampaignSender:
                 row.vk_send_started_at = row.vk_send_started_at or now
                 return row
         return None
+
+    async def _lock_send(self, connection: AsyncConnection, row: Submission) -> bool:
+        keys = [f"dropgrid:send:campaign:{row.campaign_id}"]
+        if row.account_id is not None:
+            keys.append(f"dropgrid:send:account:{row.account_id}")
+        for key in keys:
+            acquired = await connection.scalar(
+                text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))"), {"key": key}
+            )
+            if not acquired:
+                await connection.execute(text("SELECT pg_advisory_unlock_all()"))
+                return False
+        return True
 
     async def _save(self, claim: Submission, **changes: object) -> bool:
         async with self.sessions() as session, session.begin():
@@ -756,7 +796,29 @@ class CampaignSender:
             logger.warning("Stale suggestion lookup failed", extra={"error_code": error.code})
             return
         assert account.vk_user_id is not None
-        for post in stale_suggestions(posts, group_id, account.vk_user_id, cutoff):
+        stale = stale_suggestions(posts, group_id, account.vk_user_id, cutoff)
+        if not stale:
+            return
+        post_ids = [post.id for post in stale]
+        async with self.sessions() as session:
+            tracked = await session.execute(
+                select(Submission.vk_suggested_post_id, Submission.vk_send_receipt_post_id)
+                .join(Campaign)
+                .where(
+                    Submission.community_id == community.id,
+                    Submission.account_id == account.id,
+                    Campaign.deleted_at.is_(None),
+                    Campaign.status.in_([CampaignStatus.running, CampaignStatus.monitoring]),
+                    or_(
+                        Submission.vk_suggested_post_id.in_(post_ids),
+                        Submission.vk_send_receipt_post_id.in_(post_ids),
+                    ),
+                )
+            )
+            protected = {post_id for row in tracked for post_id in row if post_id is not None}
+        for post in stale:
+            if post.id in protected:
+                continue
             try:
                 self._write_gate(group_id)
                 await self.client.delete_wall_post(
@@ -985,10 +1047,7 @@ class CampaignSender:
 
     async def tick(self, submission_id: UUID | None = None) -> bool:
         try:
-            async with self._serialized() as acquired:
-                if not acquired:
-                    return False
-                claim = await self._claim(submission_id)
+            async with self._claimed(submission_id) as claim:
                 if claim is None:
                     return False
                 await self._process(claim)
