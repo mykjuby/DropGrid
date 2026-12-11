@@ -239,6 +239,11 @@ tbody tr:hover {
   color: #52616e;
   background: #e9eef2;
 }
+.campaign-reports { margin: 24px 0; padding: 20px; border: 1px solid #d5dfdc; border-radius: 12px; background: white; }
+.report-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.report-heading h2, .report-heading h3 { margin: 8px 0; }
+.report-list { margin-top: 20px; }
+.campaign-reports select { max-width: 100%; margin: 8px 0; }
 .badge.ready,
 .badge.published,
 .badge.completed,

@@ -88,6 +88,18 @@ class WallPostsById(ResponseModel):
     items: list[WallPostDetails]
 
 
+class ViewCounter(ResponseModel):
+    count: int = Field(ge=0)
+
+
+class PublishedPostViews(ResponseModel):
+    id: int = Field(gt=0)
+    owner_id: int
+    post_type: str | None = None
+    is_deleted: bool | int = False
+    views: ViewCounter | None = None
+
+
 class VKNotification(ResponseModel):
     # VK adds notification types; do not restrict this to a known enum.
     type: str | None = None

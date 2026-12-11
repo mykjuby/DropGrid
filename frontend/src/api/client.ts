@@ -3,6 +3,8 @@ const baseUrl = (
 ).replace(/\/$/, "");
 export const mediaContentUrl = (id: string) =>
   `${baseUrl}/api/v1/media-assets/${encodeURIComponent(id)}/content`;
+export const campaignReportExportUrl = (campaignId: string, reportId: string, bucket: string) =>
+  `${baseUrl}/api/v1/campaigns/${encodeURIComponent(campaignId)}/reports/${encodeURIComponent(reportId)}/export.csv?bucket=${encodeURIComponent(bucket)}`;
 export const referenceContentUrl = (communityId: string, id: string) =>
   `${baseUrl}/api/v1/communities/${encodeURIComponent(communityId)}/references/${encodeURIComponent(id)}/content`;
 export const photoPreviewContentUrl = (id: string) =>

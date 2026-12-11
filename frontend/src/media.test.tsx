@@ -169,7 +169,8 @@ it("campaign keeps partial warning after refreshing its data", async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
     let data: unknown;
-    if (url.includes("/accounts?")) data = [];
+    if (url.endsWith("/reports")) data = [];
+    else if (url.includes("/accounts?")) data = [];
     else if (url.endsWith("/stats"))
       data = { total: 10, statuses: {}, media_assigned: 4, media_unique: 2 };
     else if (url.includes("/account-pool") || url.includes("/accounts"))

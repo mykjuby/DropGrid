@@ -372,6 +372,28 @@ class Campaign(Identity, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class CampaignReport(Identity, Base):
+    __tablename__ = "campaign_reports"
+    __table_args__ = (
+        CheckConstraint("state IN ('collecting', 'ready', 'failed')", name="state_valid"),
+        Index("ix_campaign_reports_campaign_created", "campaign_id", "created_at"),
+        Index(
+            "ix_campaign_reports_collecting",
+            "campaign_id",
+            unique=True,
+            postgresql_where=text("state = 'collecting'"),
+        ),
+    )
+    campaign_id: Mapped[UUID] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"))
+    campaign_name: Mapped[str] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(20), default="collecting")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(40))
+    duplicates_omitted: Mapped[int] = mapped_column(Integer, default=0)
+    entries: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+
+
 class Submission(Identity, Updated, Base):
     __tablename__ = "submissions"
     __table_args__ = (

@@ -28,6 +28,7 @@ from dropgrid.integrations.vk.errors import (
 from dropgrid.integrations.vk.limiter import LocalRateLimiter, Sleeper, VKRateLimiter
 from dropgrid.integrations.vk.models import (
     CommunityResolution,
+    PublishedPostViews,
     ResolutionStatus,
     VKCommunity,
     VKCommunitySearch,
@@ -611,6 +612,40 @@ class VKClient:
             params={"posts": f"{owner_id}_{post_id}", "extended": 0},
         )
         return parse_response(TypeAdapter(WallPostsById), data["response"], "wall.getById")
+
+    async def get_published_views(
+        self, posts: list[tuple[int, int]], *, access_token: str | SecretStr, account_id: UUID
+    ) -> dict[tuple[int, int], PublishedPostViews]:
+        if not 1 <= len(posts) <= 100 or any(
+            type(owner) is not int or owner >= 0 or type(pid) is not int or pid <= 0
+            for owner, pid in posts
+        ):
+            raise VKInputError("wall.getById", "Invalid published post identities")
+        data = await self.call(
+            "wall.getById",
+            access_token=access_token,
+            account_id=account_id,
+            params={"posts": ",".join(f"{owner}_{pid}" for owner, pid in posts), "extended": 0},
+        )
+        response = data["response"]
+        if not isinstance(response, dict) or not isinstance(response.get("items"), list):
+            raise VKProtocolError("wall.getById", "Unexpected post metrics response")
+        result: dict[tuple[int, int], PublishedPostViews] = {}
+        seen: set[tuple[int, int]] = set()
+        for item in response["items"]:
+            try:
+                post = PublishedPostViews.model_validate(item)
+            except ValidationError:
+                continue
+            key = (post.owner_id, post.id)
+            if key not in posts:
+                continue
+            if key in seen:
+                result.pop(key, None)
+                continue
+            seen.add(key)
+            result[key] = post
+        return result
 
     async def get_own_suggestions(
         self, group_id: int, *, access_token: str | SecretStr, account_id: UUID

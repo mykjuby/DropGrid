@@ -6,6 +6,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { CampaignResults } from "./campaign-results";
+import { CampaignReports } from "./campaign-reports";
 import { CampaignWorkflow } from "./campaign-workflow";
 import { CampaignSendControls } from "./campaign-sending";
 import { campaignsApi } from "./api/campaigns";
@@ -827,6 +828,7 @@ export function CampaignDetailPage() {
               campaign={state.data}
               onChanged={() => setRevision((n) => n + 1)}
             />
+            <CampaignReports key={id} campaignId={id} />
             {!state.data.is_dry_run && (
               <details
                 open={

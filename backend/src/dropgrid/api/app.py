@@ -97,6 +97,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(discovery_review_router)
     app.include_router(router)
+    from dropgrid.reports.routes import router as report_router
+
+    app.include_router(report_router)
     app.include_router(activity_router)
     app.include_router(photo_router)
     app.include_router(reference_router)
