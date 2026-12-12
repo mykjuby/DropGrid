@@ -43,6 +43,10 @@ function CampaignProgress({ id }: { id: string }) {
   const jobActive =
     preparation?.state === "queued" || preparation?.state === "running";
   const needsReview = stats?.send_verification_required ?? 0;
+  const pending = stats?.statuses.pending ?? 0;
+  const inFlight = Math.max(0, (stats?.statuses.sending ?? 0) - needsReview);
+  const reviewOnly =
+    campaign?.status === "running" && pending === 0 && inFlight === 0 && needsReview > 0;
   const total = stats?.total || campaign?.community_count || 0;
   return (
     <State {...state} retry={state.reload}>
@@ -51,7 +55,13 @@ function CampaignProgress({ id }: { id: string }) {
           <div className="activity-heading">
             <h2>{campaign.name}</h2>
             <div className="actions">
-              <Badge status={campaign.status} />
+              {reviewOnly ? (
+                <span className="badge review_required">
+                  Отправка завершена · нужна проверка
+                </span>
+              ) : (
+                <Badge status={campaign.status} />
+              )}
               <Link to={`/campaigns/${campaign.id}`}>Открыть кампанию</Link>
             </div>
           </div>
@@ -77,11 +87,11 @@ function CampaignProgress({ id }: { id: string }) {
           <dl className="campaign-progress-counts">
             <div>
               <dt>В очереди</dt>
-              <dd>{campaign.started_at ? (stats.statuses.pending ?? 0) : 0}</dd>
+              <dd>{campaign.started_at ? pending : 0}</dd>
             </div>
             <div>
               <dt>В обработке</dt>
-              <dd>{Math.max(0, (stats.statuses.sending ?? 0) - needsReview)}</dd>
+              <dd>{inFlight}</dd>
             </div>
             <div>
               <dt>Ждут публикации</dt>

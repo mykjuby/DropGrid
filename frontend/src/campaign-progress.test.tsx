@@ -52,6 +52,7 @@ it("shows saved VK receipts independently of confirmation and switches campaigns
   expect(screen.getByRole("progressbar", { name: "Опубликовано" }))
     .toHaveAttribute("value", "4");
   expect(screen.getByText("389")).toBeVisible();
+  expect(screen.getByText("Отправка завершена · нужна проверка")).toBeVisible();
 
   await userEvent.selectOptions(screen.getByLabelText("Кампания"), previous.id);
   expect(await screen.findByRole("heading", { name: previous.name })).toBeVisible();
