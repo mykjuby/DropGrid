@@ -11,7 +11,7 @@ const entry = (views: number | null): ReportEntry => ({
   reason: views === null ? "views_unavailable" : null, track_warning: views === 300,
 });
 const report: CampaignReport = {
-  id: "r1", campaign_id: "c1", campaign_name: "TRY1", state: "ready", threshold: 300,
+  id: "r1", campaign_id: "c1", campaign_name: "TRY1", state: "ready", threshold: 300, min_views: 0, excluded_count: 0,
   created_at: "2026-12-11T10:00:00Z", finished_at: "2026-12-11T10:00:01Z",
   error_code: null, published_count: 4, gte300_count: 1, lt300_count: 2,
   unavailable_count: 1, total_views: 599, duplicates_omitted: 0,
@@ -48,7 +48,7 @@ it("creates only after explicit click", async () => {
   expect(create).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Создать отчёт" }));
   await screen.findByRole("region", { name: "300 просмотров и больше" });
-  expect(create).toHaveBeenCalledExactlyOnceWith("c1");
+  expect(create).toHaveBeenCalledExactlyOnceWith("c1", { min_views: 0, threshold: 300 });
 });
 it("polls collection to completion without starting another job", async () => {
   const collecting = { ...report, state: "collecting" as const };
@@ -70,4 +70,45 @@ it("shows interruption without exports and allows a new report", async () => {
   await screen.findByText("Сбор отчёта прерван. Создайте новый отчёт.");
   expect(screen.queryByText("Скачать весь отчёт CSV")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Создать отчёт" })).toBeEnabled();
+});
+
+it("uses configurable bounds and excludes low posts from visible lists", async () => {
+  const custom: CampaignReport = {
+    ...report, id: "custom", min_views: 60, threshold: 250, excluded_count: 1,
+    total_views: 559, entries: [
+      { ...entry(250), bucket: "gte300" },
+      { ...entry(249), bucket: "lt300" },
+      { ...entry(60), bucket: "lt300" },
+      { ...entry(59), bucket: "excluded" },
+    ],
+  };
+  vi.spyOn(reportsApi, "list").mockResolvedValue([]);
+  vi.spyOn(reportsApi, "detail").mockResolvedValue(custom);
+  const create = vi.spyOn(reportsApi, "create").mockResolvedValue(custom);
+  render(<CampaignReports campaignId="c1" />);
+  const user = userEvent.setup();
+  const min = screen.getByRole("spinbutton", { name: "Учитывать от, просмотров" });
+  const split = screen.getByRole("spinbutton", { name: "Верхняя группа от, просмотров" });
+  await user.clear(min); await user.type(min, "60");
+  await user.clear(split); await user.type(split, "250");
+  await user.click(screen.getByRole("button", { name: "Создать отчёт" }));
+  const high = await screen.findByRole("region", { name: "250 просмотров и больше" });
+  const low = screen.getByRole("region", { name: "От 60 до 249 просмотров" });
+  expect(within(high).getByText("250")).toBeInTheDocument();
+  expect(within(low).getByText("60")).toBeInTheDocument();
+  expect(within(low).getByText("249")).toBeInTheDocument();
+  expect(screen.queryByText("Group 59")).not.toBeInTheDocument();
+  expect(create).toHaveBeenCalledExactlyOnceWith("c1", { min_views: 60, threshold: 250 });
+});
+
+it("prevents overlapping or empty ranges", async () => {
+  vi.spyOn(reportsApi, "list").mockResolvedValue([]);
+  const create = vi.spyOn(reportsApi, "create");
+  render(<CampaignReports campaignId="c1" />);
+  const user = userEvent.setup();
+  const min = screen.getByRole("spinbutton", { name: "Учитывать от, просмотров" });
+  await user.clear(min); await user.type(min, "300");
+  expect(screen.getByRole("button", { name: "Создать отчёт" })).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("верхний порог больше минимума");
+  expect(create).not.toHaveBeenCalled();
 });

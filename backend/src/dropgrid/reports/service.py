@@ -18,7 +18,7 @@ from dropgrid.integrations.vk.client import VKClient
 from dropgrid.integrations.vk.credentials import TokenProvider
 from dropgrid.integrations.vk.errors import VKError
 from dropgrid.integrations.vk.read_only import preparation_read_only
-from dropgrid.reports.schemas import Bucket, ReportEntry, ReportRead, ReportSummary
+from dropgrid.reports.schemas import Bucket, ReportEntry, ReportOptions, ReportRead, ReportSummary
 from dropgrid.services.catalog import ConflictError, NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -39,9 +39,18 @@ REASONS = {
 def public_report(row: CampaignReport) -> ReportRead:
     # Explicit model fields exclude internal account IDs and all unrecognized data.
     entries = [ReportEntry.model_validate(entry) for entry in row.entries]
+    for entry in entries:
+        if entry.views is not None:
+            entry.bucket = (
+                "excluded"
+                if entry.views < row.min_views
+                else "gte300"
+                if entry.views >= row.view_threshold
+                else "lt300"
+            )
     entries.sort(
         key=lambda e: (
-            {"gte300": 0, "lt300": 1, "unavailable": 2}[e.bucket],
+            {"gte300": 0, "lt300": 1, "unavailable": 2, "excluded": 3}[e.bucket],
             -(e.views or 0),
             e.community_domain,
         )
@@ -54,11 +63,14 @@ def public_report(row: CampaignReport) -> ReportRead:
         created_at=row.created_at,
         finished_at=row.finished_at,
         error_code=row.error_code,
+        threshold=row.view_threshold,
+        min_views=row.min_views,
+        excluded_count=sum(e.bucket == "excluded" for e in entries),
         published_count=len(entries),
         gte300_count=sum(e.bucket == "gte300" for e in entries),
         lt300_count=sum(e.bucket == "lt300" for e in entries),
         unavailable_count=sum(e.bucket == "unavailable" for e in entries),
-        total_views=sum(e.views for e in entries if e.views is not None),
+        total_views=sum(e.views for e in entries if e.views is not None and e.bucket != "excluded"),
         duplicates_omitted=row.duplicates_omitted,
         entries=entries,
     )
@@ -77,7 +89,10 @@ class CampaignReports:
     ) -> None:
         self.sessions, self.client, self.tokens = sessions, client, tokens
 
-    async def create(self, campaign_id: UUID) -> tuple[ReportRead, bool]:
+    async def create(
+        self, campaign_id: UUID, options: ReportOptions | None = None
+    ) -> tuple[ReportRead, bool]:
+        options = options or ReportOptions()
         async with self.sessions() as session, session.begin():
             campaign = await session.get(Campaign, campaign_id, with_for_update=True)
             if campaign is None or campaign.deleted_at is not None:
@@ -92,6 +107,13 @@ class CampaignReports:
             if active:
                 expire(active)
                 if active.state == "collecting":
+                    if (active.min_views, active.view_threshold) != (
+                        options.min_views,
+                        options.threshold,
+                    ):
+                        raise ConflictError(
+                            "A report with different view ranges is already collecting"
+                        )
                     return public_report(active), False
                 await session.flush()
             sources = (
@@ -138,6 +160,8 @@ class CampaignReports:
             row = CampaignReport(
                 campaign_id=campaign.id,
                 campaign_name=campaign.name,
+                min_views=options.min_views,
+                view_threshold=options.threshold,
                 entries=entries,
                 duplicates_omitted=duplicates,
             )
@@ -241,7 +265,6 @@ class CampaignReports:
                         entry["reason"] = "views_unavailable"
                     else:
                         entry["views"] = post.views.count
-                        entry["bucket"] = "gte300" if post.views.count >= 300 else "lt300"
                         entry["reason"] = None
 
 
@@ -273,9 +296,17 @@ def export_csv(report: ReportRead, bucket: Bucket | Literal["all"]) -> bytes:
             "Примечание",
         ]
     )
-    labels = {"gte300": "300 и больше", "lt300": "Меньше 300", "unavailable": "Нет данных"}
+    labels = {
+        "gte300": f"{report.threshold} и больше",
+        "lt300": (
+            f"Меньше {report.threshold}"
+            if report.min_views == 0
+            else f"От {report.min_views} до {report.threshold - 1}"
+        ),
+        "unavailable": "Нет данных",
+    }
     for entry in report.entries:
-        if bucket != "all" and entry.bucket != bucket:
+        if entry.bucket == "excluded" or (bucket != "all" and entry.bucket != bucket):
             continue
         writer.writerow(
             [

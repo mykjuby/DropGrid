@@ -375,6 +375,7 @@ class Campaign(Identity, Base):
 class CampaignReport(Identity, Base):
     __tablename__ = "campaign_reports"
     __table_args__ = (
+        CheckConstraint("min_views >= 0 AND view_threshold > min_views", name="view_bounds_valid"),
         CheckConstraint("state IN ('collecting', 'ready', 'failed')", name="state_valid"),
         Index("ix_campaign_reports_campaign_created", "campaign_id", "created_at"),
         Index(
@@ -386,6 +387,8 @@ class CampaignReport(Identity, Base):
     )
     campaign_id: Mapped[UUID] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"))
     campaign_name: Mapped[str] = mapped_column(String(200))
+    min_views: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    view_threshold: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
     state: Mapped[str] = mapped_column(String(20), default="collecting")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

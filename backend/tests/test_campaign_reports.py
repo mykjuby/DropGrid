@@ -306,3 +306,61 @@ async def test_report_context_forbids_vk_writes_even_when_enabled(sessions):
     result = await reports.get(cid, report.id)
     assert result.unavailable_count == 1 and not seen
     assert preparation_read_only.get() is False
+
+
+async def test_custom_ranges_boundaries_totals_and_exports_are_saved(sessions):
+    from dropgrid.reports.schemas import ReportOptions
+
+    cid, _, _ = await seed(sessions, 7)
+    reports, _ = service(sessions, [0, 59, 60, 249, 250, 251, "missing"])
+    row, _ = await reports.create(cid, ReportOptions(min_views=60, threshold=250))
+    with pytest.raises(ConflictError, match="different view ranges"):
+        await reports.create(cid)
+    await reports.generate(row.id)
+    result = await reports.get(cid, row.id)
+    assert (result.min_views, result.threshold) == (60, 250)
+    assert (result.lt300_count, result.gte300_count, result.excluded_count) == (2, 2, 2)
+    assert result.unavailable_count == 1 and result.total_views == 810
+    assert [e.views for e in result.entries if e.bucket == "lt300"] == [249, 60]
+    assert [e.views for e in result.entries if e.bucket == "gte300"] == [251, 250]
+    for bucket, expected in [
+        ("all", {"60", "249", "250", "251", ""}),
+        ("lt300", {"60", "249"}),
+        ("gte300", {"250", "251"}),
+    ]:
+        rows = list(
+            csv.reader(io.StringIO(export_csv(result, bucket).decode("utf-8-sig")), delimiter=";")
+        )
+        assert {r[6] for r in rows[1:]} == expected
+    assert (await reports.list_reports(cid))[0].threshold == 250
+    newer, _ = await reports.create(cid)
+    assert newer.threshold == 300 and newer.min_views == 0
+    assert (await reports.get(cid, row.id)).model_dump() == result.model_dump()
+
+
+@pytest.mark.parametrize(
+    "minimum,threshold",
+    [(-1, 250), (60, 60), (250, 60), (0, 0), (1.5, 250), (True, 250), (0, 2147483648)],
+)
+async def test_report_range_validation(client, sessions, minimum, threshold):
+    cid, _, _ = await seed(sessions, 1)
+    response = await client.post(
+        f"/api/v1/campaigns/{cid}/reports", json={"min_views": minimum, "threshold": threshold}
+    )
+    assert response.status_code == 422
+
+
+async def test_route_accepts_custom_report_ranges(client, sessions, monkeypatch):
+    cid, _, _ = await seed(sessions, 1)
+
+    async def collect(self, entries):
+        for entry in entries:
+            entry.update(views=250, reason=None, checked_at=utcnow().isoformat())
+
+    monkeypatch.setattr(CampaignReports, "_collect", collect)
+    response = await client.post(
+        f"/api/v1/campaigns/{cid}/reports", json={"min_views": 60, "threshold": 250}
+    )
+    assert response.status_code == 202
+    detail = await client.get(f"/api/v1/campaigns/{cid}/reports/{response.json()['id']}")
+    assert detail.json()["threshold"] == 250 and detail.json()["gte300_count"] == 1

@@ -1,11 +1,11 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request
 from fastapi.responses import Response
 
 from dropgrid.api.dependencies import database, token_provider, vk_client
-from dropgrid.reports.schemas import ReportRead, ReportSummary
+from dropgrid.reports.schemas import ReportOptions, ReportRead, ReportSummary
 from dropgrid.reports.service import CampaignReports, export_csv
 
 router = APIRouter(prefix="/api/v1/campaigns/{campaign_id}/reports", tags=["reports"])
@@ -20,9 +20,12 @@ Reports = Annotated[CampaignReports, Depends(reports_service)]
 
 @router.post("", response_model=ReportRead, status_code=202)
 async def create_report(
-    campaign_id: UUID, background: BackgroundTasks, service: Reports
+    campaign_id: UUID,
+    background: BackgroundTasks,
+    service: Reports,
+    options: Annotated[ReportOptions | None, Body()] = None,
 ) -> ReportRead:
-    report, created = await service.create(campaign_id)
+    report, created = await service.create(campaign_id, options)
     if created:
         background.add_task(service.generate, report.id)
     return report

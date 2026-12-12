@@ -1,6 +1,6 @@
 import { request } from "./client";
 
-export type ReportBucket = "gte300" | "lt300" | "unavailable";
+export type ReportBucket = "gte300" | "lt300" | "unavailable" | "excluded";
 export type ReportEntry = {
   community_name: string;
   community_domain: string;
@@ -17,7 +17,9 @@ export type ReportSummary = {
   campaign_id: string;
   campaign_name: string;
   state: "collecting" | "ready" | "failed";
-  threshold: 300;
+  threshold: number;
+  min_views: number;
+  excluded_count: number;
   created_at: string;
   finished_at: string | null;
   error_code: string | null;
@@ -32,7 +34,8 @@ export type CampaignReport = ReportSummary & { entries: ReportEntry[] };
 export const reportsApi = {
   list: (id: string, signal?: AbortSignal) =>
     request<ReportSummary[]>(`/campaigns/${id}/reports`, { signal }),
-  create: (id: string) => request<CampaignReport>(`/campaigns/${id}/reports`, { method: "POST" }),
+  create: (id: string, options: { min_views: number; threshold: number }) =>
+    request<CampaignReport>(`/campaigns/${id}/reports`, { method: "POST", body: JSON.stringify(options) }),
   detail: (id: string, report: string, signal?: AbortSignal) =>
     request<CampaignReport>(`/campaigns/${id}/reports/${report}`, { signal }),
 };
