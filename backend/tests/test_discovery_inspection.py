@@ -154,3 +154,29 @@ async def test_reinspection_rejection_stays_suppressed(sessions, tmp_path):
         assert row.reason["inspection"]["note"] == "Commercial catalog"
         assert row.human_status is None
     await service.client.aclose()
+
+
+@pytest.mark.integration
+async def test_uncertain_inspection_survives_read_only_reanalysis(sessions, tmp_path):
+    service, gid, aid, _, _, _ = await fixture(sessions, tmp_path)
+    await service.enqueue(RunInput(grid_id=gid, account_id=aid))
+    for _ in range(7):
+        await service.tick()
+    async with sessions() as db, db.begin():
+        row = await db.scalar(select(Candidate).where(Candidate.vk_group_id == 200))
+        cid = row.id
+        await record_inspection(
+            db,
+            cid,
+            "uncertain",
+            "Technical forum, inspect format",
+            suggestion_access(VKCommunity(id=200, can_suggest=1), aid),
+        )
+    await service.enqueue(RunInput(grid_id=gid, account_id=aid))
+    for _ in range(7):
+        await service.tick()
+    async with sessions() as db:
+        row = await db.get(Candidate, cid)
+        assert row.reason["inspection"]["note"] == "Technical forum, inspect format"
+        assert row.human_status is None
+    await service.client.aclose()

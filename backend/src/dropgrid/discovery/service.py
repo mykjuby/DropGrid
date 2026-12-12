@@ -449,6 +449,9 @@ class Discovery:
                 "target_region_key": next(iter(targets)) if len(targets) == 1 else None,
                 "matched_region_keys": sorted(targets),
             }
+            for field in ("inspection", "inspection_history"):
+                if field in candidate.reason:
+                    reason[field] = candidate.reason[field]
             query_count = len(evidence.queries)
             current_seed_ids = evidence.seed_community_ids
         # A canonical candidate can be rediscovered after its topic/region changed.
