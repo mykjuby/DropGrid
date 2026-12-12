@@ -182,27 +182,32 @@ async def test_sender_switches_account_only_when_previous_has_no_work(sessions, 
             account_ids=[male_id, female_id],
         )
     sender, seen, _ = mock(sessions, storage)
+
+    async def claim_next():
+        async with sender._claimed(None) as claim:
+            return claim
+
     order = []
-    first = await sender._claim(None)
+    first = await claim_next()
     order.append(first.id)
     # The male account is now paced; the female account must still wait for it.
-    assert await sender._claim(None) is None
+    assert await claim_next() is None
     await finish(sessions, first.id)
-    second = await sender._claim(None)
+    second = await claim_next()
     order.append(second.id)
     await finish(sessions, second.id, SubmissionStatus.failed)
-    third = await sender._claim(None)
+    third = await claim_next()
     order.append(third.id)
     async with sessions() as s, s.begin():
         # A receipt awaiting read-back never holds the next account back.
         row = await s.get(Submission, third.id)
         row.vk_send_phase, row.vk_send_receipt_post_id = "readback_pending", 42
         row.vk_send_lease_token = row.vk_send_lease_until = None
-    fourth = await sender._claim(None)
+    fourth = await claim_next()
     assert fourth.id == third.id and fourth.vk_send_phase == "readback_pending"
     await finish(sessions, fourth.id)
     for _ in range(3):
-        claim = await sender._claim(None)
+        claim = await claim_next()
         order.append(claim.id)
         await finish(sessions, claim.id)
     assert order == [ids[0], ids[1], ids[4], ids[2], ids[3], ids[5]]

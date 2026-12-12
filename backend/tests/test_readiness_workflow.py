@@ -377,7 +377,8 @@ async def test_sender_claim_excludes_dry_run_even_if_lifecycle_corrupt(sessions,
         LocalMediaStorage(tmp_path),
         AsyncMock(),
     )
-    assert await sender._claim(None) is None
+    async with sender._claimed(None) as claim:
+        assert claim is None
     sender.uploader.upload.assert_not_called()
     sender.tokens.get_token.assert_not_called()
 
