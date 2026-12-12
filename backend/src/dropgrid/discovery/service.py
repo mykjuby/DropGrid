@@ -278,7 +278,24 @@ class Discovery:
                 raise ConflictError("Discovery lease expired")
             counters = dict(run.counters)
             counters["raw_candidates"] += len(groups)
+            from dropgrid.discovery.scoring import commercial_community, query_candidate_budget
+
+            used = (
+                await db.scalar(
+                    select(func.count()).select_from(Evidence).where(Evidence.run_id == run.id)
+                )
+                or 0
+            )
+            quota = query_candidate_budget(
+                self.settings.community_discovery_max_candidates,
+                used,
+                len({(q["topic"], q.get("region_key")) for q in run.queries[run.query_cursor :]}),
+            )
+            admitted = 0
             for group in groups[:30]:
+                if commercial_community(group.name):
+                    counters["commercial_filtered"] = counters.get("commercial_filtered", 0) + 1
+                    continue
                 domain = normalize_vk_community_reference(group.screen_name or f"club{group.id}")
                 known = await db.scalar(
                     select(Community)
@@ -295,6 +312,12 @@ class Discovery:
                     .with_for_update()
                     .limit(1)
                 )
+                if (
+                    candidate
+                    and candidate.reason.get("inspection", {}).get("decision") == "rejected"
+                ):
+                    counters["inspection_rejected"] = counters.get("inspection_rejected", 0) + 1
+                    continue
                 total = (
                     await db.scalar(
                         select(func.count()).select_from(Evidence).where(Evidence.run_id == run.id)
@@ -302,7 +325,9 @@ class Discovery:
                     or 0
                 )
                 evidence = await db.get(Evidence, (run.id, candidate.id)) if candidate else None
-                if evidence is None and total >= self.settings.community_discovery_max_candidates:
+                if evidence is None and (
+                    total >= self.settings.community_discovery_max_candidates or admitted >= quota
+                ):
                     counters["bounded_out"] = counters.get("bounded_out", 0) + 1
                     continue
                 if candidate:
@@ -379,6 +404,7 @@ class Discovery:
                     counters["already_known"] += 1
                 evidence = await db.get(Evidence, (run.id, candidate.id))
                 if evidence is None:
+                    admitted += 1
                     evidence = Evidence(
                         run_id=run.id, candidate_id=candidate.id, queries=[], seed_community_ids=[]
                     )
@@ -473,11 +499,22 @@ class Discovery:
                 region_status=region_status,
                 region_evidence=observed.as_dict() if observed else None,
             )
+            from dropgrid.discovery.inspection import suggestion_access
+
+            reason["suggestion_access"] = suggestion_access(group, account)
+            from dropgrid.discovery.scoring import commercial_community
+
             filter_code = (
                 "not_public"
                 if group.is_closed or group.deactivated
                 else "event"
                 if group.type == "event"
+                else "commercial_community"
+                if commercial_community(group.name)
+                else "suggestions_unavailable"
+                if group.can_suggest == 0
+                else "suggestions_unverified"
+                if group.can_suggest != 1
                 else "region_mismatch"
                 if region_status == "mismatch"
                 else "unrelated_topic"
@@ -761,6 +798,10 @@ async def approve(
         raise ConflictError("Latest human decision must approve this candidate")
     if row.status not in {"new", "reviewing"} or row.analysis_state != "ready":
         raise ConflictError("Only an analyzed inbox candidate can be explicitly approved")
+    if row.reason.get("suggestion_access", {}).get("state") != "available":
+        raise ConflictError("Suggestion access must be verified before adding to Grid")
+    if row.reason.get("inspection", {}).get("decision") == "rejected":
+        raise ConflictError("Candidate did not pass inspection")
     if region_key and region_key not in BY_KEY:
         raise ConflictError("Unknown canonical region")
     parsed_category = parse_region(category)

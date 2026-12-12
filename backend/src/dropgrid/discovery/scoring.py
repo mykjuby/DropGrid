@@ -115,3 +115,17 @@ def final_score(
         weights.append((region, 0.30))
     value = sum(v * w for v, w in weights) / sum(w for _, w in weights)
     return round(value, 4), graph
+
+
+def commercial_community(name: str) -> bool:
+    """Strong business-name evidence; ordinary car clubs are not classified as shops."""
+    return bool(
+        re.search(
+            r"авторазбор|техцентр|автосервис|официальный\s+дилер|разборка|ремонт\s+редукторов",
+            normalize_category(name),
+        )
+    )
+
+
+def query_candidate_budget(limit: int, used: int, remaining_queries: int) -> int:
+    return math.ceil(max(0, limit - used) / max(1, remaining_queries))

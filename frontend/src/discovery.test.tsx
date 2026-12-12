@@ -8,6 +8,7 @@ function fixture(
   human_status: string | null = null,
   initialStatus = "new",
   reviewBatches: unknown[] = [],
+  inspection?: { decision: string; note: string; source: string; checked_at: string },
 ) {
   let status = initialStatus;
   const candidate = {
@@ -29,6 +30,8 @@ function fixture(
     found_by_queries: ["авто красноярск"],
     previews: ["/api/v1/discovery/candidates/c/photos/0"],
     reason: {
+      inspection,
+      suggestion_access: { state: "available", checked_at: "2026-12-12T10:00:00Z" },
       region_status: "same_region",
       activity: { state: "active", posts_last_30d: 5, posts_last_90d: 8 },
       closest_communities: [
@@ -237,4 +240,13 @@ it("keeps the original 66-candidate cohort as the primary review entry", async (
   expect(
     await screen.findByRole("button", { name: "Начать проверку 66" }),
   ).toBeEnabled();
+});
+
+
+it("shows delegated inspection without claiming human confirmation", async () => {
+  fixture(null, "new", [], { decision: "uncertain", note: "Технический форум; соответствие формату не подтверждено", source: "codex", checked_at: "2026-12-12T10:00:00Z" });
+  expect(await screen.findByText("Инспекция Codex: недостаточно данных.")).toBeInTheDocument();
+  expect(screen.getByText(/Технический форум;/)).toBeInTheDocument();
+  expect(screen.getByText(/доступна проверенному аккаунту/)).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Не подходят по инспекции" })).toBeInTheDocument();
 });

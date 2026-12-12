@@ -187,8 +187,13 @@ async def fixture(sessions, tmp_path, *, regional=True, bound=3):
                     {
                         "id": id,
                         "name": "Авто Красноярск" if id == 200 else "Авто Новосибирск",
-                        "screen_name": "good" if id == 200 else "wrong",
+                        "screen_name": "good"
+                        if id == 200
+                        else "wrong"
+                        if id == 201
+                        else f"club{id}",
                         "is_closed": 0,
+                        "can_suggest": 1,
                         "type": "group",
                     }
                 ]
@@ -356,13 +361,25 @@ async def test_visual_analysis_is_bounded_and_kept_in_discovery_cache(sessions, 
             response = {
                 "count": 1,
                 "items": [
-                    {"id": 200, "name": "Авто Красноярск", "screen_name": "good", "is_closed": 0}
+                    {
+                        "id": 200,
+                        "name": "Авто Красноярск",
+                        "screen_name": "good",
+                        "is_closed": 0,
+                        "can_suggest": 1,
+                    }
                 ],
             }
         elif method == "groups.getById":
             response = {
                 "groups": [
-                    {"id": 200, "name": "Авто Красноярск", "screen_name": "good", "is_closed": 0}
+                    {
+                        "id": 200,
+                        "name": "Авто Красноярск",
+                        "screen_name": "good",
+                        "is_closed": 0,
+                        "can_suggest": 1,
+                    }
                 ]
             }
         elif method == "wall.get":

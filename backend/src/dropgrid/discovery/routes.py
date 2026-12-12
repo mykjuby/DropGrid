@@ -136,7 +136,16 @@ async def candidates(
             Evidence.run_id == run_id
         )
     totals = (await session.scalars(select(Candidate).where(Candidate.grid_id == grid_id))).all()
-    if status in {"human_approved", "uncertain"}:
+    if status in {"inspected", "inspection_rejected", "inspection_uncertain"}:
+        query = query.where(
+            Candidate.reason["inspection"]["decision"].as_string()
+            == {
+                "inspected": "approved",
+                "inspection_rejected": "rejected",
+                "inspection_uncertain": "uncertain",
+            }[status],
+        )
+    elif status in {"human_approved", "uncertain"}:
         query = query.where(
             Candidate.status == "new",
             Candidate.human_status == ("approved" if status == "human_approved" else "uncertain"),
@@ -168,6 +177,15 @@ async def candidates(
         "items": [candidate_read(c) for c in rows],
         "total": total,
         "counters": {
+            "inspected": sum(
+                c.reason.get("inspection", {}).get("decision") == "approved" for c in totals
+            ),
+            "inspection_rejected": sum(
+                c.reason.get("inspection", {}).get("decision") == "rejected" for c in totals
+            ),
+            "inspection_uncertain": sum(
+                c.reason.get("inspection", {}).get("decision") == "uncertain" for c in totals
+            ),
             "new": sum(c.status == "new" and c.human_status is None for c in totals),
             "human_approved": sum(
                 c.status == "new" and c.human_status == "approved" for c in totals
@@ -214,8 +232,19 @@ async def decision(
     if row is None:
         raise NotFoundError("Discovery candidate not found")
     if data.action == "restore":
-        if row.status != "rejected":
+        inspection = row.reason.get("inspection", {})
+        assistant_rejected = (
+            row.status == "unavailable" and inspection.get("decision") == "rejected"
+        )
+        if row.status != "rejected" and not assistant_rejected:
             raise ConflictError("Only rejected candidates can be restored")
+        if assistant_rejected:
+            reason = dict(row.reason)
+            reason["inspection_history"] = [*reason.get("inspection_history", []), inspection][-10:]
+            reason.pop("inspection", None)
+            if reason.get("filter") == "inspection_rejected":
+                reason.pop("filter", None)
+            row.reason = reason
         row.status, row.classification = "new", "new"
         row.human_status = None
     else:

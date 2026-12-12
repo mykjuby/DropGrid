@@ -285,7 +285,10 @@ class VKClient:
         if type(group_id) is not int or group_id <= 0:
             raise VKInputError("groups.getById", "Invalid community identity")
         groups = await self._groups(
-            {"group_ids": str(group_id), "fields": ["description", "city", "members_count"]},
+            {
+                "group_ids": str(group_id),
+                "fields": ["description", "city", "members_count", "can_suggest", "is_member"],
+            },
             access_token=access_token,
             account_id=account_id,
         )

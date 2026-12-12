@@ -39,6 +39,8 @@ export type DiscoveryCandidate = {
   found_by_queries: string[];
   previews: string[];
   reason: {
+    suggestion_access?: { state: string; is_member?: number | null; checked_at: string };
+    inspection?: { decision: string; note: string; source: string; checked_at: string };
     region_status?: string;
     filter?: string;
     photos_analyzed?: number;
@@ -459,6 +461,8 @@ export function DiscoveryPage() {
         {[
           ["new", "Новые"],
           ["recommended", "Высокая уверенность"],
+          ["inspected", "Инспекция: подходят"],
+          ["inspection_rejected", "Инспекция: не подходят"],
           ["needs_review", "Нужно ревью"],
           ["human_approved", "Подтверждены людьми"],
           ["uncertain", "Не уверен"],
@@ -514,6 +518,9 @@ export function DiscoveryPage() {
           >
             {[
               ["new", "Новые"],
+              ["inspected", "Подходят по инспекции"],
+              ["inspection_rejected", "Не подходят по инспекции"],
+              ["inspection_uncertain", "Инспекция: недостаточно данных"],
               ["human_approved", "Подтверждены людьми"],
               ["uncertain", "Не уверен"],
               ["approved", "Добавлены"],
@@ -608,6 +615,8 @@ export function DiscoveryPage() {
               {c.reason.activity?.state || "ещё не проверена"} · Визуальное
               сходство: {percent(c.visual_score)}
             </p>
+            <p>Предложка: {c.reason.suggestion_access?.state === "available" ? "доступна проверенному аккаунту" : c.reason.suggestion_access?.state === "blocked" ? "недоступна проверенному аккаунту" : "не подтверждена"}.</p>
+            {c.reason.inspection && <p><strong>Инспекция Codex: {c.reason.inspection.decision === "approved" ? "подходит" : c.reason.inspection.decision === "rejected" ? "не подходит" : "недостаточно данных"}.</strong> {c.reason.inspection.note}</p>}
             <p>Найдено по: {c.found_by_queries.join(" · ")}</p>
             <div className="discovery-thumbnails">
               {c.previews.map((p, i) => (
@@ -679,7 +688,7 @@ export function DiscoveryPage() {
                   </span>
                 </>
               )}
-              {c.status === "rejected" && (
+              {(c.status === "rejected" || (c.status === "unavailable" && c.reason.inspection?.decision === "rejected")) && (
                 <button
                   disabled={busy || !reviewer}
                   onClick={() => void decide(c, "restore")}
