@@ -260,6 +260,56 @@ async def test_activity_keeps_old_active_job_when_recent_history_is_full(session
         assert sum(item.state == "success" for item in activities) == 100
 
 
+async def test_campaign_with_saved_receipts_stays_above_recent_checks(client, sessions):
+    from dropgrid.db.models import Campaign, Grid, Submission
+    from dropgrid.domain.enums import CampaignStatus, SubmissionStatus
+
+    async with sessions() as session, session.begin():
+        grid = Grid(name="Grid")
+        first, second = Community(domain="first-wall"), Community(domain="second-wall")
+        session.add_all([grid, first, second])
+        await session.flush()
+        campaign = Campaign(
+            name="Campaign with unverified receipts",
+            grid_id=grid.id,
+            track_url="https://vk.com/audio1_2",
+            status=CampaignStatus.running,
+        )
+        session.add(campaign)
+        await session.flush()
+        campaign_id = campaign.id
+        older = utcnow() - timedelta(hours=2)
+        session.add_all(
+            [
+                Submission(
+                    campaign_id=campaign_id,
+                    community_id=first.id,
+                    status=SubmissionStatus.sending,
+                    error_code="suggestion_readback_exhausted",
+                    vk_send_receipt_post_id=1,
+                    updated_at=older,
+                ),
+                Submission(
+                    campaign_id=campaign_id,
+                    community_id=second.id,
+                    status=SubmissionStatus.published,
+                    vk_send_receipt_post_id=2,
+                    updated_at=older,
+                ),
+                *[ReferenceSyncJob(community_id=first.id, state="ready") for _ in range(105)],
+            ]
+        )
+
+    first_activity = (await client.get("/api/v1/activity")).json()[0]
+    assert first_activity["id"] == f"campaign:{campaign_id}"
+    assert first_activity["target_url"] == f"/campaign-progress?campaign={campaign_id}"
+    assert first_activity["current"] == 1
+    assert first_activity["counters"]["ID от VK"] == 2
+    stats = (await client.get(f"/api/v1/campaigns/{campaign_id}/stats")).json()
+    assert (stats["total"], stats["vk_receipts"], stats["send_confirmed"]) == (2, 2, 1)
+    assert stats["statuses"]["published"] == stats["send_verification_required"] == 1
+
+
 @pytest.mark.parametrize(
     "status,lease_seconds,expected",
     [

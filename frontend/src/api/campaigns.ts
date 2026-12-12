@@ -3,6 +3,7 @@ import type {
   Campaign,
   CampaignPreflight,
   CampaignInput,
+  CampaignPreparation,
   Stats,
   Submission,
   Page,
@@ -59,6 +60,11 @@ export const campaignsApi = {
     }),
   stats: (id: string, signal?: AbortSignal) =>
     request<Stats>(`/campaigns/${id}/stats`, { signal }),
+  preparation: (id: string, signal?: AbortSignal) =>
+    request<CampaignPreparation | null>(
+      `/campaigns/${id}/preparation-workflow`,
+      { signal },
+    ),
   submissions: (
     id: string,
     page: number,

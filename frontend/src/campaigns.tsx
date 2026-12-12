@@ -763,6 +763,7 @@ export function CampaignDetailPage() {
               <h1>{state.data.name}</h1>
               <div className="actions">
                 <Badge status={state.data.status} />
+                <Link to={`/campaign-progress?campaign=${id}`}>Прогресс кампании</Link>
                 <CampaignActions
                   campaign={state.data}
                   onStopped={() => setRevision((n) => n + 1)}

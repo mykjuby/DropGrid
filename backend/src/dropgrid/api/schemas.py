@@ -383,6 +383,8 @@ class CampaignStats(BaseModel):
     statuses: dict[SubmissionStatus, int]
     media_assigned: int = 0
     media_unique: int = 0
+    vk_receipts: int = 0
+    send_confirmed: int = 0
     send_verification_required: int = 0
 
 

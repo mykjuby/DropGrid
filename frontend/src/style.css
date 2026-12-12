@@ -616,6 +616,22 @@ tbody tr:hover {
 .activity-card small {
   color: #64736b;
 }
+.campaign-progress-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.campaign-progress-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 16px;
+}
+.campaign-progress-counts dt {
+  color: #526675;
+}
+.campaign-progress-counts dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .state-failed {
   border-color: #d99191;
 }

@@ -6,6 +6,7 @@ import { GridDetailPage, GridImportPage, GridsPage } from "./grids";
 import { MediaPage } from "./media";
 import { ActivityProvider, ActivityIndicator, ActivityPage } from "./activity";
 import { CommunityDetailPage } from "./community";
+import { CampaignProgressPage } from "./campaign-progress";
 import {
   CampaignDetailPage,
   CampaignNewPage,
@@ -48,6 +49,7 @@ export function App() {
               Dashboard
             </NavLink>
             <NavLink to="/campaigns">Campaigns</NavLink>
+            <NavLink to="/campaign-progress">Прогресс кампаний</NavLink>
             <NavLink to="/grids">Grids</NavLink>
             <NavLink to="/categories">Categories</NavLink>
             <NavLink to="/communities">Communities</NavLink>
@@ -90,6 +92,7 @@ export function App() {
             <Route path="/campaigns" element={<CampaignsPage />} />
             <Route path="/campaigns/new" element={<CampaignNewPage />} />
             <Route path="/campaigns/:id" element={<CampaignDetailPage />} />
+            <Route path="/campaign-progress" element={<CampaignProgressPage />} />
             <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/communities" element={<CommunitiesPage />} />
             <Route path="/communities/:id" element={<CommunityDetailPage />} />

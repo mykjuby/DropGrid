@@ -3,7 +3,7 @@
 import re
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dropgrid.api.schemas import (
@@ -219,11 +219,24 @@ async def campaign_stats(session: AsyncSession, campaign_id: UUID) -> CampaignSt
         .group_by(Submission.status)
     ):
         statuses[status] = count
-    assigned, unique = (
+    assigned, unique, receipts, confirmed, needs_review = (
         await session.execute(
             select(
                 func.count(Submission.media_asset_id),
                 func.count(func.distinct(Submission.media_asset_id)),
+                func.count(Submission.vk_send_receipt_post_id),
+                func.count().filter(
+                    or_(
+                        Submission.submitted_at.is_not(None),
+                        Submission.status.in_(
+                            [SubmissionStatus.submitted, SubmissionStatus.published]
+                        ),
+                    )
+                ),
+                func.count().filter(
+                    Submission.status == SubmissionStatus.sending,
+                    Submission.error_code.in_(SEND_REVIEW_CODES),
+                ),
             ).where(Submission.campaign_id == campaign_id)
         )
     ).one()
@@ -232,16 +245,9 @@ async def campaign_stats(session: AsyncSession, campaign_id: UUID) -> CampaignSt
         statuses=statuses,
         media_assigned=assigned,
         media_unique=unique,
-        send_verification_required=await session.scalar(
-            select(func.count())
-            .select_from(Submission)
-            .where(
-                Submission.campaign_id == campaign_id,
-                Submission.status == SubmissionStatus.sending,
-                Submission.error_code.in_(SEND_REVIEW_CODES),
-            )
-        )
-        or 0,
+        vk_receipts=receipts,
+        send_confirmed=confirmed,
+        send_verification_required=needs_review,
     )
 
 

@@ -7,6 +7,7 @@ import {
   referenceContentUrl,
 } from "./api/client";
 import { accountsApi } from "./api/accounts";
+import { campaignsApi } from "./api/campaigns";
 import type { Campaign } from "./api/types";
 import {
   accountName,
@@ -19,14 +20,6 @@ import {
 import { personaApi } from "./api/persona";
 import { PersonaSetup, personaReady, type PhotoCounts } from "./persona";
 import { sourceNames } from "./validation";
-type Job = {
-  state: string;
-  stage: string;
-  completed: number;
-  total: number;
-  error_code?: string;
-  result?: { progress_stage?: string; current?: number; total?: number };
-};
 type Candidate = {
   rank: number;
   provider: string;
@@ -177,10 +170,7 @@ export function CampaignWorkflow({
     {},
   );
   const job = useLoad(
-    (signal) =>
-      request<Job | null>(`/campaigns/${campaign.id}/preparation-workflow`, {
-        signal,
-      }),
+    (signal) => campaignsApi.preparation(campaign.id, signal),
     [campaign.id, revision],
   );
   const review = useLoad(

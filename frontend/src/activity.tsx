@@ -213,11 +213,13 @@ export function ActivityPage() {
   const { items, unavailable } = useContext(Context);
   return (
     <>
-      <h1>Activity Center</h1>
-      <p>
-        Текущие и недавние операции. Прогресс сохраняется при переходе между
-        страницами.
-      </p>
+      <div className="page-heading">
+        <div>
+          <h1>Activity Center</h1>
+          <p>Текущие и недавние операции.</p>
+        </div>
+        <Link className="button" to="/campaign-progress">Прогресс кампаний</Link>
+      </div>
       {unavailable && (
         <p role="alert">
           Статус задач временно недоступен. Проверка повторится автоматически.

@@ -97,6 +97,7 @@ export type Campaign = {
   publication_check_hours: number;
   status: CampaignStatus;
   created_at: string;
+  started_at?: string | null;
 };
 export type CampaignInput = {
   photo_review_mode?: "AUTO" | "REVIEW_BEFORE_SEND";
@@ -111,7 +112,17 @@ export type Stats = {
   statuses: Record<SubmissionStatus, number>;
   media_assigned?: number;
   media_unique?: number;
+  vk_receipts?: number;
+  send_confirmed?: number;
   send_verification_required?: number;
+};
+export type CampaignPreparation = {
+  state: string;
+  stage: string;
+  completed: number;
+  total: number;
+  error_code?: string | null;
+  result?: { progress_stage?: string; current?: number; total?: number } | null;
 };
 export type Submission = {
   id: string;

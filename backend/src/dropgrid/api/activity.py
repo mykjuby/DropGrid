@@ -279,6 +279,7 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 Campaign.status.in_(("ready", "running", "monitoring")),
                 Campaign.deleted_at.is_(None),
             )
+            .order_by(Campaign.created_at.desc(), Campaign.id)
             .limit(100)
         )
     ).all()
@@ -291,12 +292,17 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
             )
         ).all()
         campaign_counters: dict[str, int] = {}
+        receipts = confirmed = 0
         for submission, account_name in allocated:
             key = submission.status.value
             campaign_counters[key] = campaign_counters.get(key, 0) + 1
-            if submission.submitted_at:
+            receipts += submission.vk_send_receipt_post_id is not None
+            if submission.submitted_at or key in ("submitted", "published"):
+                confirmed += 1
                 key = f"{account_name or 'Account'} · отправлено"
                 campaign_counters[key] = campaign_counters.get(key, 0) + 1
+        if receipts:
+            campaign_counters["ID от VK"] = receipts
         monitoring = campaign.status.value == "monitoring"
         needs_review = sum(
             row.status.value == "sending" and row.error_code in SEND_REVIEW_CODES
@@ -365,14 +371,15 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
                 if needs_review
                 else None,
                 counters=campaign_counters,
-                current=sum(1 for row, _ in allocated if row.submitted_at),
+                current=confirmed,
                 total=len(allocated),
+                percent=100 * confirmed / len(allocated) if allocated else None,
                 started_at=campaign.created_at,
                 updated_at=max(
                     (row.updated_at for row, _ in allocated), default=campaign.created_at
                 ),
                 elapsed_seconds=0,
-                target_url=f"/campaigns/{campaign.id}",
+                target_url=f"/campaign-progress?campaign={campaign.id}",
             )
         )
     submission_rows = (
@@ -474,9 +481,19 @@ async def list_activity(session: AsyncSession) -> list[ActivityRead]:
             item.id,
         ),
     )
-    return [item for item in ordered if item.state in ("running", "queued")] + [
-        item for item in ordered if item.state not in ("running", "queued")
-    ][:100]
+    return (
+        [item for item in ordered if item.kind == "campaign"]
+        + [
+            item
+            for item in ordered
+            if item.kind != "campaign" and item.state in ("running", "queued")
+        ]
+        + [
+            item
+            for item in ordered
+            if item.kind != "campaign" and item.state not in ("running", "queued")
+        ][:100]
+    )
 
 
 @router.get("/activity", response_model=list[ActivityRead])
