@@ -23,6 +23,8 @@ from dropgrid.db.models import (
     GridCategoryGender,
     GridCommunity,
     MediaAsset,
+    PhotoSelectionCandidate,
+    PhotoSelectionSession,
     Submission,
     utcnow,
 )
@@ -590,6 +592,13 @@ async def test_campaign_workers_isolate_scope_and_share_account_lock(sessions, t
             assert blocked is None
         async with sessions() as db, db.begin():
             (await db.get(Submission, second_row)).account_id = second_account
+        async with second._claimed(second_row) as same_wall:
+            assert same_wall is None
+        async with sessions() as db, db.begin():
+            other_community = Community(domain="other-wall", vk_group_id=GROUP + 1)
+            db.add(other_community)
+            await db.flush()
+            (await db.get(Submission, second_row)).community_id = other_community.id
         async with second._claimed(second_row) as parallel:
             assert parallel is not None and parallel.campaign_id == second_campaign
 
@@ -1332,3 +1341,87 @@ async def test_publication_recovery_requires_explicit_link_and_actual_post(sessi
         assert result != "verified" and row.status == SubmissionStatus.sending
         assert (await get(sessions, data[2], MediaAsset)).usage_count == 0
     assert all(m == "wall.getById" for m, _ in seen)
+
+
+@pytest.mark.parametrize("alternative_ready", [True, False])
+async def test_receipt_in_another_campaign_blocks_photo_before_vk_write(
+    sessions, tmp_path, alternative_ready
+):
+    data = await seed(sessions, tmp_path)
+    cid, aid, original_id, (sid,), storage = data
+    await start(sessions, data)
+    output = BytesIO()
+    Image.new("RGB", (800, 800), "red").save(output, "JPEG")
+    contents = output.getvalue()
+    digest = hashlib.sha256(contents).hexdigest()
+    key = f"{digest[:2]}/{digest}.jpg"
+    alternative_path = storage.path(key)
+    alternative_path.parent.mkdir(parents=True, exist_ok=True)
+    alternative_path.write_bytes(contents)
+    async with sessions() as db, db.begin():
+        current = await db.get(Submission, sid)
+        campaign = await db.get(Campaign, cid)
+        previous = Campaign(
+            name="Other campaign",
+            grid_id=campaign.grid_id,
+            track_url=campaign.track_url,
+            status=CampaignStatus.running,
+        )
+        alternative = MediaAsset(
+            storage_key=key,
+            sha256=digest,
+            width=800,
+            height=800,
+            mime_type="image/jpeg",
+        )
+        db.add_all([previous, alternative])
+        await db.flush()
+        alternative_id = alternative.id
+        db.add(
+            Submission(
+                campaign_id=previous.id,
+                community_id=current.community_id,
+                account_id=aid,
+                media_asset_id=original_id,
+                status=SubmissionStatus.sending,
+                vk_send_phase="receipt_received",
+                vk_send_receipt_post_id=432,
+            )
+        )
+        selection = PhotoSelectionSession(
+            campaign_id=cid,
+            submission_id=sid,
+            community_id=current.community_id,
+            baseline_rank=1,
+            proposed_rank=1,
+            chosen_rank=1,
+            confirmed_at=utcnow(),
+        )
+        db.add(selection)
+        await db.flush()
+        selection_id = selection.id
+        db.add(
+            PhotoSelectionCandidate(
+                selection_session_id=selection.id,
+                rank=2,
+                provider="library",
+                source_identity=str(alternative.id),
+                media_asset_id=alternative.id,
+                features={},
+                candidate={},
+                operator_rating=None if alternative_ready else "dislike",
+            )
+        )
+    sender, seen, _ = mock(sessions, storage)
+    assert await sender.tick(sid)
+    row = await get(sessions, sid)
+    assert (await get(sessions, selection_id, PhotoSelectionSession)).chosen_rank == 1
+    if alternative_ready:
+        assert row.media_asset_id == alternative_id
+        assert row.status == SubmissionStatus.submitted
+        assert [method for method, _ in seen].count("wall.post") == 1
+        assert (await get(sessions, alternative_id, MediaAsset)).usage_count == 1
+    else:
+        assert row.status == SubmissionStatus.skipped
+        assert row.error_code == "photo_overlap_no_alternative"
+        assert not seen

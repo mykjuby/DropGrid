@@ -22,6 +22,7 @@ from dropgrid.db.models import (
     CampaignAccount,
     Community,
     MediaAsset,
+    PhotoSelectionCandidate,
     PhotoSelectionSession,
     Submission,
     utcnow,
@@ -50,7 +51,9 @@ from dropgrid.integrations.vk.helpers import build_suggested_post_request
 from dropgrid.integrations.vk.media import checked_media
 from dropgrid.integrations.vk.models import VKAttachment, WallPostDetails, WallPostReceipt
 from dropgrid.integrations.vk.photos import WallPhotoUploader
+from dropgrid.photos.domain import Deduplicator
 from dropgrid.photos.images import MediaStorage
+from dropgrid.photos.rotation import COMMUNITY_COOLDOWN_DAYS, community_usage, recently_used
 from dropgrid.services.account_pools import (
     CATEGORY_UNASSIGNED,
     PERSONA_ACCOUNT_MISSING,
@@ -630,7 +633,10 @@ class CampaignSender:
                 )
                 if row is None:
                     return None
-                if not await self._lock_send(connection, row):
+                community = await session.get(Community, row.community_id)
+                if not await self._lock_send(
+                    connection, row, community.vk_group_id if community else None
+                ):
                     skipped.add(row.campaign_id)
                     continue
                 handled.add(row.id)
@@ -669,10 +675,14 @@ class CampaignSender:
                 return row
         return None
 
-    async def _lock_send(self, connection: AsyncConnection, row: Submission) -> bool:
+    async def _lock_send(
+        self, connection: AsyncConnection, row: Submission, group_id: int | None
+    ) -> bool:
         keys = [f"dropgrid:send:campaign:{row.campaign_id}"]
         if row.account_id is not None:
             keys.append(f"dropgrid:send:account:{row.account_id}")
+        if group_id is not None:
+            keys.append(f"dropgrid:send:community:{group_id}")
         for key in keys:
             acquired = await connection.scalar(
                 text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))"), {"key": key}
@@ -857,6 +867,134 @@ class CampaignSender:
         elif access.can_suggest == 0:
             raise VKPermissionError("groups.getById", "Suggestion access unavailable")
 
+    async def _media_for_send(
+        self, claim: Submission, community: Community, asset: MediaAsset, account: Account
+    ) -> tuple[MediaAsset, bytes] | None:
+        # The sender holds the community lock from claim through the durable VK receipt.
+        # Receipts and unknown wall writes protect the photo even before read-back.
+        now = utcnow()
+        cutoff = now - timedelta(days=COMMUNITY_COOLDOWN_DAYS)
+        async with self.sessions() as session:
+            usage = await community_usage(session, community.id, now)
+            used_assets = (
+                await session.scalars(
+                    select(MediaAsset)
+                    .join(Submission, Submission.media_asset_id == MediaAsset.id)
+                    .join(Community, Community.id == Submission.community_id)
+                    .where(
+                        Community.vk_group_id == community.vk_group_id,
+                        Submission.id != claim.id,
+                        or_(
+                            Submission.published_at > cutoff,
+                            and_(
+                                func.coalesce(Submission.vk_send_started_at, Submission.created_at)
+                                > cutoff,
+                                or_(
+                                    Submission.vk_send_receipt_post_id.is_not(None),
+                                    Submission.status.in_(
+                                        (SubmissionStatus.submitted, SubmissionStatus.published)
+                                    ),
+                                    and_(
+                                        Submission.vk_send_phase == "wall_post_started",
+                                        Submission.status == SubmissionStatus.sending,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                    .distinct()
+                )
+            ).all()
+
+            duplicate = Deduplicator()
+
+            def conflicts(photo: MediaAsset) -> bool:
+                return recently_used(
+                    usage,
+                    photo.provider or "library",
+                    photo.provider_asset_id or str(photo.id),
+                    photo.sha256,
+                    photo.perceptual_hash,
+                    now,
+                    photo.id,
+                ) or any(
+                    previous.id == photo.id
+                    or (bool(photo.sha256) and previous.sha256 == photo.sha256)
+                    or (
+                        bool(photo.provider_asset_id)
+                        and photo.provider == previous.provider
+                        and photo.provider_asset_id == previous.provider_asset_id
+                    )
+                    or duplicate.near(previous.perceptual_hash, photo.perceptual_hash)
+                    for previous in used_assets
+                )
+
+            max_bytes = self.client.settings.vk_max_photo_bytes
+            if not conflicts(asset):
+                return asset, await asyncio.to_thread(checked_media, asset, self.storage, max_bytes)
+
+            selection_id = await session.scalar(
+                select(PhotoSelectionSession.id)
+                .where(PhotoSelectionSession.submission_id == claim.id)
+                .order_by(PhotoSelectionSession.created_at.desc(), PhotoSelectionSession.id.desc())
+                .limit(1)
+            )
+            if selection_id is None:
+                return None
+
+            candidates = (
+                await session.execute(
+                    select(PhotoSelectionCandidate.provider, MediaAsset)
+                    .join(MediaAsset, MediaAsset.id == PhotoSelectionCandidate.media_asset_id)
+                    .where(
+                        PhotoSelectionCandidate.selection_session_id == selection_id,
+                        PhotoSelectionCandidate.operator_rating.is_distinct_from("dislike"),
+                        MediaAsset.enabled.is_(True),
+                    )
+                    .order_by(PhotoSelectionCandidate.rank)
+                )
+            ).all()
+            persona = None
+            if asset.provider == PERSONA_PROVIDER:
+                persona = await session.scalar(
+                    select(AccountPersonaPhoto.kind).where(
+                        AccountPersonaPhoto.account_id == account.id,
+                        AccountPersonaPhoto.media_asset_id == asset.id,
+                    )
+                )
+            for provider, alternative in candidates:
+                if conflicts(alternative):
+                    continue
+                if asset.provider == PERSONA_PROVIDER:
+                    if persona is None or alternative.provider != PERSONA_PROVIDER:
+                        continue
+                    allowed = await session.get(AccountPersonaPhoto, (account.id, alternative.id))
+                    if allowed is None or allowed.kind != persona:
+                        continue
+                elif alternative.provider == PERSONA_PROVIDER:
+                    continue
+                try:
+                    data = await asyncio.to_thread(
+                        checked_media, alternative, self.storage, max_bytes
+                    )
+                except VKInputError:
+                    continue
+                if not await self._save(
+                    claim,
+                    media_asset_id=alternative.id,
+                    photo_source=provider,
+                    vk_photo_upload_owner_id=None,
+                    vk_photo_upload_id=None,
+                ):
+                    return None
+                claim.media_asset_id = alternative.id
+                logger.info(
+                    "Replaced previously sent community photo",
+                    extra={"submission_id": str(claim.id), "campaign_id": str(claim.campaign_id)},
+                )
+                return alternative, data
+            return None
+
     async def _process(self, claim: Submission) -> None:
         async with self.sessions() as session:
             campaign = await get_entity(session, Campaign, claim.campaign_id)
@@ -912,9 +1050,16 @@ class CampaignSender:
             ):
                 raise VKInputError("media.asset", "Prepared media and audio required")
             self._write_gate(community.vk_group_id)
-            data = await asyncio.to_thread(
-                checked_media, asset, self.storage, self.client.settings.vk_max_photo_bytes
-            )
+            chosen = await self._media_for_send(claim, community, asset, account)
+            if chosen is None:
+                await self._save(
+                    claim,
+                    status=SubmissionStatus.skipped,
+                    error_code="photo_overlap_no_alternative",
+                    error_message="Photo already sent to this community; no usable alternative",
+                )
+                return
+            asset, data = chosen
             token = await self.tokens.get_token(account.id)
             assert community.vk_group_id is not None
             await self._ensure_suggestion_access(community, account, token)
